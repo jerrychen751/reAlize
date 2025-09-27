@@ -20,7 +20,7 @@ public class Main {
         runPotentialDeadlockDemo();
         runPipelineDemo();
 
-        System.out.println("=== Done ===");
+        System.out.println("done");
     }
 
     private static void runCounterRaceDemo() throws InterruptedException {

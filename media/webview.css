@@ -83,6 +83,38 @@ body {
     flex: 1 1 auto;
 }
 
+/* Code formatting inside chat/plan */
+.chat-bubble pre.code-block,
+.panel pre.code-block {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background);
+    color: var(--vscode-editor-foreground);
+    border: 1px solid var(--vscode-editorWidget-border);
+    overflow: auto;
+    max-width: 100%;
+}
+
+.chat-bubble pre.code-block code,
+.panel pre.code-block code {
+    font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: pre;
+}
+
+.chat-bubble code.inline-code,
+.panel code.inline-code {
+    font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);
+    font-size: 12px;
+    background: var(--vscode-editorWidget-background);
+    color: var(--vscode-editor-foreground);
+    border: 1px solid var(--vscode-editorWidget-border);
+    border-radius: 4px;
+    padding: 0 4px;
+}
+
 /* Explanation bubble formatting */
 .chat-bubble.explanation-bubble,
 .explanation-bubble.chat-bubble {

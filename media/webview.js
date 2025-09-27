@@ -50,7 +50,7 @@ function createExplanationBubble(text) {
         h.textContent = 'Issue Diagnosis';
         const p = document.createElement('div');
         p.className = 'section-body';
-        p.textContent = diagText;
+        p.appendChild(renderRichText(diagText));
         container.appendChild(h);
         container.appendChild(p);
     }
@@ -60,14 +60,14 @@ function createExplanationBubble(text) {
         h.textContent = 'Resolution Strategy';
         const p = document.createElement('div');
         p.className = 'section-body';
-        p.textContent = stratText;
+        p.appendChild(renderRichText(stratText));
         container.appendChild(h);
         container.appendChild(p);
     }
     if (!diagText && !stratText) {
         const p = document.createElement('div');
         p.className = 'section-body';
-        p.textContent = text;
+        p.appendChild(renderRichText(text));
         container.appendChild(p);
     }
     return container;
@@ -114,6 +114,53 @@ function extractExplanationFromMessage(msg) {
         }
     } catch {}
     return '';
+}
+
+// --- Rich text rendering (inline/fenced code)
+function renderRichText(input) {
+    const fragment = document.createDocumentFragment();
+    const text = typeof input === 'string' ? input : String(input ?? '');
+    if (!text) return fragment;
+
+    const fenceRegex = /```([\w+-]*)\n([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = fenceRegex.exec(text)) !== null) {
+        const before = text.slice(lastIndex, match.index);
+        if (before) fragment.appendChild(inlineWithCode(before));
+        const lang = (match[1] || '').toLowerCase();
+        const codeText = match[2] || '';
+        const pre = document.createElement('pre');
+        pre.className = 'code-block';
+        const codeEl = document.createElement('code');
+        if (lang) codeEl.setAttribute('data-lang', lang);
+        codeEl.textContent = codeText.replace(/\n+$/, '');
+        pre.appendChild(codeEl);
+        fragment.appendChild(pre);
+        lastIndex = fenceRegex.lastIndex;
+    }
+    const tail = text.slice(lastIndex);
+    if (tail) fragment.appendChild(inlineWithCode(tail));
+    return fragment;
+}
+
+function inlineWithCode(text) {
+    const frag = document.createDocumentFragment();
+    const inlineRegex = /`([^`]+)`/g;
+    let last = 0;
+    let m;
+    while ((m = inlineRegex.exec(text)) !== null) {
+        const preText = text.slice(last, m.index);
+        if (preText) frag.appendChild(document.createTextNode(preText));
+        const code = document.createElement('code');
+        code.className = 'inline-code';
+        code.textContent = m[1];
+        frag.appendChild(code);
+        last = inlineRegex.lastIndex;
+    }
+    const rest = text.slice(last);
+    if (rest) frag.appendChild(document.createTextNode(rest));
+    return frag;
 }
 
 function CALL_CONTINUE() { sendMessage({ command: 'workbench.action.debug.continue' }); }
@@ -189,7 +236,7 @@ function renderPlan(plan) {
     if (plan?.summary) {
         const summary = document.createElement('div');
         summary.className = 'summary';
-        summary.textContent = plan.summary;
+        summary.appendChild(renderRichText(plan.summary));
         bubble.appendChild(summary);
     }
 
@@ -257,14 +304,14 @@ function renderStep(step) {
     if (step.detail) {
         const detail = document.createElement('div');
         detail.className = 'step-detail';
-        detail.textContent = step.detail;
+        detail.appendChild(renderRichText(step.detail));
         li.appendChild(detail);
     }
 
     if (step.action && step.action.type === 'comment' && step.action.message && !step.detail) {
         const comment = document.createElement('div');
         comment.className = 'step-detail';
-        comment.textContent = step.action.message;
+        comment.appendChild(renderRichText(step.action.message));
         li.appendChild(comment);
     }
 
@@ -544,7 +591,11 @@ function appendChatMessage(role, content) {
     item.className = `chat-message ${role}`;
 
 
-    const bubble = typeof content === 'string' ? (() => { const b = document.createElement('div'); b.className = 'chat-bubble'; b.textContent = content; return b; })() : content;
+    const bubble = typeof content === 'string'
+        ? (() => { const b = document.createElement('div'); b.className = 'chat-bubble'; b.appendChild(renderRichText(content)); return b; })()
+        : content instanceof HTMLElement
+            ? content
+            : (() => { const b = document.createElement('div'); b.className = 'chat-bubble'; b.appendChild(renderRichText(String(content ?? ''))); return b; })();
     if (bubble && bubble.classList && !bubble.classList.contains('chat-bubble')) {
         bubble.classList.add('chat-bubble');
     }

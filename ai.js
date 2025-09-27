@@ -23,12 +23,14 @@ Respond **only** with JSON that matches this schema:
         "logMessage"?: string,
         "rationale"?: string,
         "preview"?: string,
+        "proposedText"?: string,
         "changes"?: { "range"?: { "startLine"?: number, "startColumn"?: number, "endLine"?: number, "endColumn"?: number }, "newText": string }[]
       }
     }
   ]
 }
 Use concise ids ("step-1" etc.). For comment actions, set "action": {"type":"comment","message":string}. Never include extra keys.
+For file edits, prefer providing full-file "proposedText" for the target file. Avoid relying on absolute line numbers when possible.
 
 Additional requirements for better UX in the assistant:
 - The top-level "summary" MUST concisely capture the current state to show in the Context Snapshot panel (2–4 sentences).
@@ -313,6 +315,7 @@ function normaliseAction(action) {
         file: typeof action.file === 'string' ? action.file : '',
         rationale: typeof action.rationale === 'string' ? action.rationale : undefined,
         preview: typeof action.preview === 'string' ? action.preview : undefined,
+        proposedText: typeof action.proposedText === 'string' ? action.proposedText : undefined,
         changes: Array.isArray(action.changes) ? action.changes.map(mapChange).filter(Boolean) : []
       };
     case 'pause':

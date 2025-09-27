@@ -2,6 +2,8 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { OpenAIClient } = require('./ai');
+let DiffMatchPatch;
+try { DiffMatchPatch = require('diff-match-patch'); } catch {}
 const { WEBVIEW_COMMAND_WHITELIST } = require('./src/constants/webview-commands');
 const { STEP_STATUS } = require('./src/constants/step-status');
 const { getRelativePath } = require('./src/utils/path-utils');
@@ -19,6 +21,8 @@ let activePlan;
 let isWebviewReady = false;
 /** @type {{ webview: vscode.Webview, message: any, type: string }[]} */
 let pendingWebviewMessages = [];
+/** @type {Map<string, string>} */
+let baseSnapshots = new Map();
 
 
 function postWebviewEvent(target, type, payload) {
@@ -279,6 +283,13 @@ async function executePlanStep(step) {
                 if (answer !== approveLabel) {
                     return { status: STEP_STATUS.cancelled, detail: 'User declined changes.' };
                 }
+                if (typeof action.proposedText === 'string') {
+                    const patchResult = await applyAiPatchEdit(uri, { proposedText: action.proposedText });
+                    if (!patchResult.ok) {
+                        return { status: STEP_STATUS.failed, detail: patchResult.reason || 'Patch could not be applied.' };
+                    }
+                    return { status: STEP_STATUS.success, detail: `Applied context-aware edit to ${getRelativePath(uri.fsPath)}.` };
+                }
                 const edit = new vscode.WorkspaceEdit();
                 const changes = Array.isArray(action.changes) ? action.changes : [];
                 if (changes.length === 0) throw new Error('No changes provided.');
@@ -473,8 +484,16 @@ function activate(context) {
                             }
                             postWebviewEvent(panel, 'planLoading', { prompt: promptText });
                             logDebug('startPlan.planLoadingSent', { requestId });
-                            const contextStarted = Date.now();
-                            const contextPayload = await debugService.buildDebugContext(session, promptText, { consoleBuffer });
+                        const contextStarted = Date.now();
+                        // Capture base snapshots for open editors before building context
+                        try {
+                            for (const editor of vscode.window.visibleTextEditors) {
+                                if (editor && editor.document && editor.document.uri && editor.document.uri.scheme === 'file') {
+                                    baseSnapshots.set(editor.document.uri.fsPath, editor.document.getText());
+                                }
+                            }
+                        } catch {}
+                        const contextPayload = await debugService.buildDebugContext(session, promptText, { consoleBuffer });
                             logDebug('startPlan.contextReady', {
                                 requestId,
                                 durationMs: Date.now() - contextStarted,
@@ -800,3 +819,51 @@ function getWebviewContent(webview, extensionPath) {
 function deactivate() {}
 
 module.exports = { activate, deactivate };
+
+/**
+ * Apply AI-proposed edit using context-aware patches.
+ * Prefers diff-match-patch if available. Falls back to full replace when base is missing.
+ * @param {import('vscode').Uri} uri
+ * @param {{ proposedText?: string }} opts
+ */
+async function applyAiPatchEdit(uri, opts) {
+    try {
+        const doc = await vscode.workspace.openTextDocument(uri);
+        const current = doc.getText();
+        const base = baseSnapshots.get(uri.fsPath) || current;
+        const proposed = typeof opts.proposedText === 'string' ? opts.proposedText : '';
+
+        // If no diff library, do a safe full replace
+        if (!DiffMatchPatch) {
+            const edit = new vscode.WorkspaceEdit();
+            edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(current.length)), proposed);
+            const ok = await vscode.workspace.applyEdit(edit);
+            return { ok, reason: ok ? undefined : 'applyEdit-failed' };
+        }
+
+        const dmp = new DiffMatchPatch();
+        // Conservative thresholds to avoid misplacement
+        dmp.Match_Distance = 1000;
+        dmp.Match_Threshold = 0.5;
+        dmp.Patch_DeleteThreshold = 0.5;
+        const patches = dmp.patch_make(base, proposed);
+        const result = dmp.patch_apply(patches, current);
+        const patched = result[0];
+        const statuses = result[1];
+        if (!Array.isArray(statuses) || !statuses.every(Boolean)) {
+            return { ok: false, reason: 'patch-conflict', preview: patched };
+        }
+
+        if (patched === current) {
+            return { ok: true };
+        }
+
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(current.length)), patched);
+        const ok = await vscode.workspace.applyEdit(edit);
+        return { ok, reason: ok ? undefined : 'applyEdit-failed' };
+    } catch (error) {
+        logInfo(`applyAiPatchEdit error: ${String(error?.message || error)}`);
+        return { ok: false, reason: String(error?.message || error) };
+    }
+}

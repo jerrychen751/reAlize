@@ -503,6 +503,7 @@ function activate(context) {
                                     detail: step.detail || ''
                                 })),
                                 summary: planResponse.summary || '',
+                                explanation: planResponse.explanation || '',
                                 title: planResponse.title || 'AI Debug Plan'
                             };
                             
@@ -512,6 +513,7 @@ function activate(context) {
                                     id: activePlan.id,
                                     title: activePlan.title,
                                     summary: activePlan.summary,
+                                    explanation: activePlan.explanation,
                                     steps: activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action }))
                                 },
                                 context: contextPayload,

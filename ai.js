@@ -5,6 +5,7 @@ Respond **only** with JSON that matches this schema:
 {
   "title": string,
   "summary": string,
+  "explanation": string,
   "steps": [
     {
       "id": string,
@@ -28,6 +29,14 @@ Respond **only** with JSON that matches this schema:
   ]
 }
 Use concise ids ("step-1" etc.). For comment actions, set "action": {"type":"comment","message":string}. Never include extra keys.
+
+Additional requirements for better UX in the assistant:
+- The top-level "summary" MUST concisely capture the current state to show in the Context Snapshot panel (2–4 sentences).
+- Provide a separate, more detailed "explanation" that includes two short sections:
+  1) "Issue Diagnosis": explain the most likely root cause(s) in plain language, citing specific evidence (files, stack frames, variables) when possible.
+  2) "Resolution Strategy": describe the overall approach to resolve the issue, calling out any trade-offs or assumptions.
+- Each step SHOULD include a concise "detail" that explains why the step is necessary and how it contributes to solving the problem.
+- Keep the narrative tight and practical; avoid generic filler.
 `;
 
 class OpenAIClient {
@@ -244,6 +253,7 @@ function normalisePlan(plan) {
   const safePlan = {
     title: typeof plan.title === 'string' && plan.title.trim() ? plan.title.trim() : 'AI Debug Plan',
     summary: typeof plan.summary === 'string' ? plan.summary.trim() : '',
+    explanation: typeof plan.explanation === 'string' ? plan.explanation.trim() : '',
     steps: []
   };
   if (Array.isArray(plan.steps)) {
@@ -260,6 +270,18 @@ function normalisePlan(plan) {
   }
   if (safePlan.steps.length === 0) {
     safePlan.steps.push({ id: 'step-1', label: 'Review debugger state manually', detail: '', action: { type: 'comment', message: 'No actionable steps generated.' } });
+  }
+
+  // Ensure summary and explanation are not empty so the assistant can display meaningful text
+  if (!safePlan.summary || !safePlan.summary.trim()) {
+    const count = safePlan.steps.length;
+    const first = safePlan.steps[0]?.label || 'Inspect recent changes and debugger state';
+    safePlan.summary = `Summary: Plan prepared with ${count} step${count === 1 ? '' : 's'}. First action: ${first}.`;
+  }
+  if (!safePlan.explanation || !safePlan.explanation.trim()) {
+    const count = safePlan.steps.length;
+    const stepPreview = safePlan.steps.slice(0, 3).map(s => `- ${s.label}`).join('\n');
+    safePlan.explanation = `Issue Diagnosis: The precise root cause could not be extracted confidently from the inputs. Use the call stack, variables, and console output to locate the failing path.\n\nResolution Strategy: Execute a focused plan of ${count} step${count === 1 ? '' : 's'} to isolate and fix the issue.\n\nInitial Steps:\n${stepPreview}`;
   }
   return safePlan;
 }

@@ -83,6 +83,33 @@ body {
     flex: 1 1 auto;
 }
 
+/* Explanation bubble formatting */
+.chat-bubble.explanation-bubble,
+.explanation-bubble.chat-bubble {
+    padding: 10px 12px;
+}
+
+.explanation-bubble .section-title {
+    font-weight: 700;
+    font-size: 13px;
+    margin: 0 0 6px 0;
+    color: var(--vscode-foreground);
+}
+
+.explanation-bubble .section-subtitle {
+    font-weight: 600;
+    font-size: 12px;
+    margin: 10px 0 4px 0;
+    color: var(--vscode-textPreformat-foreground, var(--vscode-foreground));
+}
+
+.explanation-bubble .section-body {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--vscode-descriptionForeground);
+    white-space: pre-wrap;
+}
+
 .chat-message.user .chat-bubble {
     background: rgba(56, 139, 253, 0.2);
 }
@@ -520,6 +547,36 @@ textarea {
     font-size: 11px;
     font-family: var(--vscode-editor-font-family, monospace);
     white-space: pre-wrap;
+}
+
+
+/* Ensure the Context Snapshot content scrolls within its panel
+   instead of expanding past the panel borders */
+#context-panel {
+    overflow: auto;
+    min-height: 0; /* allow children to size/scroll properly in flex/grid */
+}
+
+#context-panel .context {
+    max-height: 40vh; /* constrain height so long content scrolls */
+    overflow: auto;
+}
+
+/* If the context area is empty, don't let it reserve space
+   so the plan/steps sit directly under the header */
+#context-panel .context:empty {
+    display: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    flex: 0;
+}
+
+/* Allow the plan container (which holds steps) to fill and scroll */
+#plan-container {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
 }
 
 .scrollable {

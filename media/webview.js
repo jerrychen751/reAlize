@@ -31,9 +31,89 @@ function getPlanContainer() {
     return container;
 }
 
+// Build a nicer, structured chat bubble for the explanation
+function createExplanationBubble(text) {
+    const container = document.createElement('div');
+    container.className = 'explanation-bubble';
+    const title = document.createElement('div');
+    title.className = 'section-title';
+    title.textContent = 'Explanation';
+    container.appendChild(title);
+    // Try to split into sections based on known labels
+    const diagMatch = text.match(/(?:^|\n)\s*Issue\s*Diagnosis\s*:([^]*?)(?=\n\s*Resolution\s*Strategy\s*:|$)/i);
+    const stratMatch = text.match(/(?:^|\n)\s*Resolution\s*Strategy\s*:([^]*$)/i);
+    const diagText = diagMatch ? diagMatch[1].trim() : '';
+    const stratText = stratMatch ? stratMatch[1].trim() : '';
+    if (diagText) {
+        const h = document.createElement('div');
+        h.className = 'section-subtitle';
+        h.textContent = 'Issue Diagnosis';
+        const p = document.createElement('div');
+        p.className = 'section-body';
+        p.textContent = diagText;
+        container.appendChild(h);
+        container.appendChild(p);
+    }
+    if (stratText) {
+        const h = document.createElement('div');
+        h.className = 'section-subtitle';
+        h.textContent = 'Resolution Strategy';
+        const p = document.createElement('div');
+        p.className = 'section-body';
+        p.textContent = stratText;
+        container.appendChild(h);
+        container.appendChild(p);
+    }
+    if (!diagText && !stratText) {
+        const p = document.createElement('div');
+        p.className = 'section-body';
+        p.textContent = text;
+        container.appendChild(p);
+    }
+    return container;
+}
+
 function sendMessage(message) {
     console.log('[reAlize:webview] sendMessage', message);
     vscode.postMessage(message);
+}
+
+// Explanation formatting helpers (handles string or object)
+function formatExplanation(expl) {
+    try {
+        if (typeof expl === 'string') {
+            const t = expl.trim();
+            if (t) return t;
+        }
+        if (expl && typeof expl === 'object') {
+            const diag = expl['Issue Diagnosis'] || expl['issue diagnosis'] || expl['diagnosis'] || expl.diagnosis;
+            const strat = expl['Resolution Strategy'] || expl['resolution strategy'] || expl['strategy'] || expl.strategy;
+            const parts = [];
+            if (typeof diag === 'string' && diag.trim()) parts.push(`Issue Diagnosis: ${diag.trim()}`);
+            if (typeof strat === 'string' && strat.trim()) parts.push(`Resolution Strategy: ${strat.trim()}`);
+            if (parts.length) return parts.join('\n\n');
+            try { return JSON.stringify(expl, null, 2); } catch {}
+            return String(expl);
+        }
+    } catch {}
+    return '';
+}
+
+function extractExplanationFromMessage(msg) {
+    try {
+        const plan = msg?.plan || {};
+        const direct = formatExplanation(plan.explanation);
+        if (direct && direct.trim()) return direct.trim();
+        const raw = msg?.raw;
+        if (raw && typeof raw === 'string') {
+            try {
+                const parsed = JSON.parse(raw);
+                const fromRaw = formatExplanation(parsed?.explanation);
+                if (fromRaw && fromRaw.trim()) return fromRaw.trim();
+            } catch {}
+        }
+    } catch {}
+    return '';
 }
 
 function CALL_CONTINUE() { sendMessage({ command: 'workbench.action.debug.continue' }); }
@@ -331,6 +411,17 @@ window.addEventListener('message', event => {
             if (message.context) updateContext(message.context);
             chatPanel?.classList.remove('ai-thinking');
             contextPanel?.classList.remove('ai-thinking');
+            // Post explanation to Assistant chat (fast-path)
+            try {
+                const explanationText = extractExplanationFromMessage(message);
+                if (explanationText) {
+                    appendChatMessage('ai', createExplanationBubble(explanationText));
+                } else {
+                    const title = message?.plan?.title || 'Plan';
+                    const stepsCount = Array.isArray(message?.plan?.steps) ? message.plan.steps.length : 0;
+                    appendChatMessage('ai', `Explanation not provided by the model. ${title} includes ${stepsCount} step${stepsCount === 1 ? '' : 's'}.`);
+                }
+            } catch {}
             return;
         }
     } catch {}
@@ -362,6 +453,18 @@ window.addEventListener('message', event => {
             if (message.context) updateContext(message.context);
             chatPanel?.classList.remove('ai-thinking');
             contextPanel?.classList.remove('ai-thinking');
+
+            // Post explanation to Assistant chat (standard path)
+            try {
+                const explanationText = extractExplanationFromMessage(message);
+                if (explanationText) {
+                    appendChatMessage('ai', explanationText);
+                } else {
+                    const title = message?.plan?.title || 'Plan';
+                    const stepsCount = Array.isArray(message?.plan?.steps) ? message.plan.steps.length : 0;
+                    appendChatMessage('ai', `Explanation not provided by the model. ${title} includes ${stepsCount} step${stepsCount === 1 ? '' : 's'}.`);
+                }
+            } catch {}
             break;
         case 'planError':
             setPlanStatus(`⚠️ ${message.message}`, 'error');

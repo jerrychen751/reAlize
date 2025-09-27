@@ -1,0 +1,101 @@
+{
+  "name": "realize-ai-debugger",
+  "displayName": "reAlize: AI Debugger",
+  "description": "AI-assisted debugger companion for VS Code. Opens a webview control panel for core debug actions and auto-appears when debugging starts.",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Debuggers"
+  ],
+  "keywords": [
+    "reAlize",
+    "ai",
+    "debug",
+    "debugger",
+    "webview"
+  ],
+  "activationEvents": [
+    "onDebug",
+    "onCommand:reAlize.open",
+    "onCommand:reAlize.gatherDebugInfo",
+    "onCommand:reAlize.updateApiKey"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "reAlize",
+      "properties": {
+        "reAlize.filterGlobalRuntime": {
+          "type": "boolean",
+          "default": true,
+          "description": "Hide common Node/JS runtime globals from the Global scope."
+        },
+        "reAlize.globalRuntimeDenyList": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "global",
+            "globalThis",
+            "process",
+            "Buffer",
+            "setImmediate",
+            "clearImmediate",
+            "setTimeout",
+            "clearTimeout",
+            "setInterval",
+            "clearInterval",
+            "module",
+            "exports",
+            "require",
+            "__dirname",
+            "__filename",
+            "console"
+          ],
+          "description": "Names or prefixes (end with *) to hide in Global scope."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "reAlize.open",
+        "title": "reAlize: Open Debugger Webview",
+        "category": "reAlize"
+      },
+      {
+        "command": "reAlize.gatherDebugInfo",
+        "title": "reAlize: Gather Debug Info",
+        "category": "reAlize"
+      },
+      {
+        "command": "reAlize.updateApiKey",
+        "title": "reAlize: Update OpenAI API Key",
+        "category": "reAlize"
+      }
+    ]
+  },
+  "scripts": {
+    "lint": "node --max-old-space-size=4096 ./node_modules/eslint/bin/eslint.js extension.js media/webview.js",
+    "pretest": "npm run lint",
+    "test": "xvfb-run vscode-test",
+    "java:compile": "javac -d test/java/out $(find test/java/src -name \"*.java\")",
+    "java:run": "java -cp test/java/out sample.Main"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "@types/vscode": "^1.104.0",
+    "@types/vscode-webview": "^1.57.5",
+    "@vscode/codicons": "^0.0.40",
+    "@vscode/test-cli": "^0.0.11",
+    "@vscode/test-electron": "^2.5.2",
+    "eslint": "^9.34.0"
+  },
+  "dependencies": {
+    "openai": "^5.23.1",
+    "vscode": "^1.1.37"
+  }
+}

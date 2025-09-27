@@ -1,0 +1,679 @@
+:root {
+    color-scheme: var(--vscode-color-scheme);
+    
+    /* Define glass effect variables */
+    --glass-background: rgba(255, 255, 255, 0.05);
+    --glass-border-color: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+    --blur-intensity: 10px;
+    --border-radius: 12px;
+}
+
+body {
+    font-family: var(--vscode-font-family);
+    color: var(--vscode-editor-foreground);
+    background-color: var(--vscode-editor-background);
+    padding: 0;
+    margin: 0;
+    height: 100vh;
+    overflow: hidden;
+    position: relative;
+}
+
+/* Layout tweaks for chat-first UI */
+.chat-grid {
+    grid-template-columns: minmax(340px, 2fr) 1fr 1fr;
+}
+
+@media (max-width: 1100px) {
+    .chat-grid {
+        grid-template-columns: 1fr;
+        grid-auto-rows: minmax(220px, auto);
+    }
+}
+
+/* Chat panel */
+.chat-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.chat-log {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    padding: 8px 2px;
+    flex: 1;
+}
+
+.chat-message {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+}
+
+.chat-message.user {
+    justify-content: flex-end;
+}
+
+.chat-message .avatar {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    background: var(--vscode-editorWidget-background);
+    color: var(--vscode-icon-foreground);
+    border: 1px solid var(--vscode-editorWidget-border);
+    flex: 0 0 auto;
+}
+
+.chat-bubble {
+    max-width: 100%;
+    border: 1px solid var(--vscode-editorWidget-border);
+    background: var(--vscode-editor-background);
+    border-radius: 10px;
+    padding: 8px 10px;
+    color: var(--vscode-editor-foreground);
+    box-shadow: none;
+    flex: 1 1 auto;
+}
+
+/* Explanation bubble formatting */
+.chat-bubble.explanation-bubble,
+.explanation-bubble.chat-bubble {
+    padding: 10px 12px;
+}
+
+.explanation-bubble .section-title {
+    font-weight: 700;
+    font-size: 13px;
+    margin: 0 0 6px 0;
+    color: var(--vscode-foreground);
+}
+
+.explanation-bubble .section-subtitle {
+    font-weight: 600;
+    font-size: 12px;
+    margin: 10px 0 4px 0;
+    color: var(--vscode-textPreformat-foreground, var(--vscode-foreground));
+}
+
+.explanation-bubble .section-body {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--vscode-descriptionForeground);
+    white-space: pre-wrap;
+}
+
+.chat-message.user .chat-bubble {
+    background: rgba(56, 139, 253, 0.2);
+}
+
+.chat-message.ai .chat-bubble {
+    background: rgba(120, 120, 120, 0.15);
+}
+
+.chat-bubble h3 {
+    margin: 0 0 6px 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.chat-bubble .summary { margin-bottom: 6px; }
+
+.chat-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-top: 1px solid var(--vscode-editorWidget-border);
+    padding: 8px;
+    background: var(--vscode-editorWidget-background);
+}
+
+.chat-input-row input[type="text"] {
+    flex: 1;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 13px;
+}
+
+.chat-input-row button.primary {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 50%;
+    background-color: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.chat-input-row button.primary:hover {
+    background-color: var(--vscode-button-hoverBackground);
+}
+
+/* Step list inside chat bubble */
+.chat-bubble .steps {
+    margin-top: 6px;
+}
+
+/* Dynamic Animated Background */
+.background-animation {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -2;
+    background: linear-gradient(45deg, #ff00de, #00f2ff, #ffdd00, #ff0033);
+    background-size: 400% 400%;
+    animation: gradient-flow 15s ease infinite;
+}
+
+@keyframes gradient-flow {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+}
+
+/* Mouse-Tracking Spotlight */
+.spotlight {
+    position: fixed;
+    width: 300px;
+    height: 300px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 70%);
+    pointer-events: none;
+    z-index: -1;
+    transform: translate(-50%, -50%);
+    transition: transform 0.1s ease-out;
+}
+
+/* Panel hover background lift */
+.panel {
+    transition: background-color 120ms ease, box-shadow 200ms ease;
+}
+
+.panel:hover {
+    background: linear-gradient(calc(var(--vscode-editorWidget-background)), calc(var(--vscode-editorWidget-background))) padding-box,
+                linear-gradient(45deg, #ff00de, #00f2ff, #ffdd00, #ff0033) border-box;
+    box-shadow: inset 0 0 0 9999px rgba(255, 255, 255, 0.02);
+}
+
+body.vscode-dark .panel:hover {
+    box-shadow: inset 0 0 0 9999px rgba(255, 255, 255, 0.03);
+}
+
+/* Glass Container */
+.glass-container {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 20px);
+    margin: 10px;
+    background: var(--glass-background);
+    backdrop-filter: blur(var(--blur-intensity));
+    -webkit-backdrop-filter: blur(var(--blur-intensity));
+    border-radius: var(--border-radius);
+    border: 1px solid var(--glass-border-color);
+    box-shadow: var(--glass-shadow);
+    overflow: hidden;
+}
+
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background-color: var(--vscode-editor-background);
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--vscode-editor-widget-border);
+}
+
+.toolbar button {
+    background: transparent;
+    border: none;
+    color: var(--vscode-icon-foreground);
+    cursor: pointer;
+    font-size: 16px;
+    padding: 4px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 28px;
+}
+
+.toolbar button:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+.toolbar button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    background-color: transparent;
+}
+
+.toolbar .right {
+    margin-left: auto;
+}
+
+/* Debug toolbar icon colors (match VS Code theme) */
+.toolbar button#continue .codicon {
+    color: var(--vscode-debugIcon-continueForeground, var(--vscode-icon-foreground));
+}
+.toolbar button#step-over .codicon {
+    color: var(--vscode-debugIcon-stepOverForeground, var(--vscode-icon-foreground));
+}
+.toolbar button#step-into .codicon {
+    color: var(--vscode-debugIcon-stepIntoForeground, var(--vscode-icon-foreground));
+}
+.toolbar button#step-out .codicon {
+    color: var(--vscode-debugIcon-stepOutForeground, var(--vscode-icon-foreground));
+}
+.toolbar button#restart .codicon {
+    color: var(--vscode-debugIcon-restartForeground, var(--vscode-icon-foreground));
+}
+.toolbar button#stop .codicon {
+    color: var(--vscode-debugIcon-stopForeground, var(--vscode-icon-foreground));
+}
+
+.main {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-auto-rows: minmax(200px, auto);
+    gap: 8px;
+    padding: 12px;
+    overflow-y: auto;
+    flex: 1;
+    box-sizing: border-box;
+}
+
+.panel {
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: linear-gradient(var(--vscode-editorWidget-background), var(--vscode-editorWidget-background)) padding-box,
+                linear-gradient(45deg, #ff00de, #00f2ff, #ffdd00, #ff0033) border-box;
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    gap: 8px;
+    min-height: 0;
+    position: relative;
+}
+
+.panel.ai-thinking::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(from 0deg, #ff00de, #00f2ff, #ffdd00, #ff0033, #ff00de);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    filter: hue-rotate(0deg);
+    opacity: 0.85;
+    animation: hueShift 2s linear infinite, borderPulse 2.8s ease-in-out infinite;
+    pointer-events: none;
+}
+
+@keyframes hueShift {
+    0% { filter: hue-rotate(0deg); }
+    100% { filter: hue-rotate(360deg); }
+}
+
+@keyframes borderPulse {
+    0%, 100% { opacity: 0.85; }
+    50% { opacity: 0.70; }
+}
+
+.panel header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.panel h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0;
+}
+
+.subtitle {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    margin: 0;
+}
+
+textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 100px;
+    max-height: 220px;
+    padding: 8px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border);
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 13px;
+    box-sizing: border-box;
+}
+
+.actions {
+    display: flex;
+    gap: 8px;
+}
+
+.actions .primary {
+    background-color: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    padding: 6px 12px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.actions .primary:hover {
+    background-color: var(--vscode-button-hoverBackground);
+}
+
+.actions .primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.status {
+    min-height: 18px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.status[data-state="loading"] {
+    position: relative;
+    color: var(--vscode-descriptionForeground);
+    overflow: hidden;
+}
+
+.status[data-state="loading"] { white-space: pre; }
+.status[data-state="loading"] .wave-char {
+    display: inline-block;
+    color: var(--vscode-descriptionForeground);
+    animation: letterWave 1.6s ease-in-out infinite;
+    will-change: transform, filter, color, text-shadow;
+    transform-origin: 50% 80%;
+}
+
+@keyframes letterWave {
+    0%, 60%, 100% { transform: translateY(0); filter: none; text-shadow: none; }
+    30% { transform: translateY(-1px); color: var(--vscode-foreground); text-shadow: 0 0 8px rgba(167, 139, 250, 0.35); }
+}
+
+.status[data-state="error"] {
+    color: var(--vscode-errorForeground);
+}
+
+.summary {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.steps {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+}
+
+.step-item {
+    border: 1px solid var(--vscode-editorWidget-border);
+    border-radius: 4px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: var(--vscode-editor-background);
+}
+
+.step-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.step-title {
+    font-size: 13px;
+    font-weight: 600;
+    flex: 1;
+}
+
+.step-status {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.step-status.pending {
+    background: rgba(55, 148, 255, 0.2);
+    color: var(--vscode-editor-foreground);
+}
+
+.step-status.running {
+    background: var(--vscode-progressBar-background, rgba(55, 148, 255, 0.5));
+    color: var(--vscode-foreground);
+    animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+.step-status.success {
+    background: rgba(64, 158, 54, 0.2);
+    color: var(--vscode-testing-iconPassed, #4CAF50);
+}
+
+.step-status.failed {
+    background: rgba(204, 72, 69, 0.2);
+    color: var(--vscode-testing-iconFailed, #F44336);
+}
+
+.step-status.cancelled {
+    background: rgba(128, 128, 128, 0.2);
+    color: var(--vscode-descriptionForeground);
+}
+
+.step-detail {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.step-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.step-actions button {
+    background-color: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.step-actions button:hover {
+    background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
+.step-actions button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.context {
+    background: var(--vscode-editor-background);
+    color: var(--vscode-editor-foreground);
+    border-radius: 4px;
+    padding: 8px;
+    margin: 0;
+    flex: 1;
+    overflow: auto;
+    font-size: 11px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    white-space: pre-wrap;
+}
+
+/* Ensure the Context Snapshot content scrolls within its panel
+   instead of expanding past the panel borders */
+#context-panel {
+    overflow: auto;
+    min-height: 0; /* allow children to size/scroll properly in flex/grid */
+}
+
+#context-panel .context {
+    max-height: 40vh; /* constrain height so long content scrolls */
+    overflow: auto;
+}
+
+/* If the context area is empty, don't let it reserve space
+   so the plan/steps sit directly under the header */
+#context-panel .context:empty {
+    display: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    flex: 0;
+}
+
+/* Allow the plan container (which holds steps) to fill and scroll */
+#plan-container {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
+}
+
+.scrollable {
+    flex: 1;
+    overflow: auto;
+}
+
+.scope {
+    margin-bottom: 12px;
+}
+
+.scope-name {
+    font-weight: 600;
+    margin-bottom: 6px;
+    color: var(--vscode-symbolIcon-classForeground, var(--vscode-editor-foreground));
+}
+
+.variables-list,
+.callstack-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.variable-item,
+.callstack-item {
+    padding: 2px 0;
+    font-size: 12px;
+    word-break: break-word;
+}
+
+.variable-name {
+    color: var(--vscode-symbolIcon-variableForeground, var(--vscode-editor-foreground));
+    margin-right: 4px;
+    font-weight: 500;
+}
+
+.variable-value {
+    color: var(--vscode-debugTokenExpression-string, var(--vscode-editor-foreground));
+}
+
+.frame-name {
+    font-weight: 600;
+    color: var(--vscode-symbolIcon-functionForeground, var(--vscode-editor-foreground));
+}
+
+.frame-source {
+    color: var(--vscode-textLink-foreground);
+    margin-left: 6px;
+    font-size: 11px;
+}
+
+.empty-state {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    font-style: italic;
+    text-align: center;
+    padding: 20px;
+}
+
+/* Improve scrollbar appearance */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--vscode-scrollbarSlider-background);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--vscode-scrollbarSlider-background);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
+/* Loading state animations */
+/* Spinner removed in favor of text wave */
+
+body.vscode-dark {
+    --glass-background: rgba(10, 10, 10, 0.2);
+    --glass-border-color: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+}
+
+body.vscode-dark .background-animation {
+    background: linear-gradient(45deg, #2a0033, #003d4d, #4d3a00, #4d000f);
+    opacity: 0.4;
+}
+
+body.vscode-dark .panel {
+    background: linear-gradient(var(--vscode-editorWidget-background), var(--vscode-editorWidget-background)) padding-box,
+                linear-gradient(45deg, #7e0099, #00b8e6, #e6a800, #e6002e) border-box;
+}
+
+body.vscode-dark .spotlight {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 60%);
+}

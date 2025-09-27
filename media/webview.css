@@ -467,43 +467,30 @@ textarea {
 }
 
 .step-status {
-    font-size: 11px;
-    padding: 2px 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
     border-radius: 999px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
 }
 
-.step-status.pending {
-    background: rgba(55, 148, 255, 0.2);
-    color: var(--vscode-editor-foreground);
-}
+.step-status i.codicon { font-size: 14px; line-height: 1; }
+.step-status.pending { background: transparent; color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground)); }
 
-.step-status.running {
-    background: var(--vscode-progressBar-background, rgba(55, 148, 255, 0.5));
-    color: var(--vscode-foreground);
-    animation: pulse 1.5s ease-in-out infinite;
-}
+.step-status.running { background: transparent; color: var(--vscode-progressBar-background, var(--vscode-foreground)); animation: pulse 1.5s ease-in-out infinite; }
 
 @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.5; }
 }
 
-.step-status.success {
-    background: rgba(64, 158, 54, 0.2);
-    color: var(--vscode-testing-iconPassed, #4CAF50);
-}
+.step-status.success { background: transparent; color: var(--vscode-testing-iconPassed, #4CAF50); }
 
-.step-status.failed {
-    background: rgba(204, 72, 69, 0.2);
-    color: var(--vscode-testing-iconFailed, #F44336);
-}
+.step-status.failed { background: transparent; color: var(--vscode-testing-iconFailed, #F44336); }
 
-.step-status.cancelled {
-    background: rgba(128, 128, 128, 0.2);
-    color: var(--vscode-descriptionForeground);
-}
+.step-status.cancelled { background: transparent; color: var(--vscode-descriptionForeground); }
 
 .step-detail {
     font-size: 12px;

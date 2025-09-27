@@ -244,8 +244,11 @@ function renderStep(step) {
 
     const status = document.createElement('div');
     status.className = `step-status ${step.status || 'pending'}`;
-    status.textContent = (step.status || 'pending').toUpperCase();
     status.dataset.status = step.status || 'pending';
+    // Icon-only badge using codicons
+    const icon = document.createElement('i');
+    icon.className = getStatusIconClass(step.status || 'pending');
+    status.appendChild(icon);
 
     header.appendChild(title);
     header.appendChild(status);
@@ -287,9 +290,13 @@ function updateStepStatus(stepId, status, detail) {
     if (!li) return;
     const statusEl = li.querySelector('.step-status');
     if (statusEl) {
-        statusEl.textContent = status.toUpperCase();
         statusEl.dataset.status = status;
         statusEl.className = `step-status ${status}`;
+        // Replace icon
+        statusEl.innerHTML = '';
+        const icon = document.createElement('i');
+        icon.className = getStatusIconClass(status);
+        statusEl.appendChild(icon);
     }
     if (detail) {
         let detailEl = li.querySelector('.step-detail');
@@ -299,6 +306,23 @@ function updateStepStatus(stepId, status, detail) {
             li.appendChild(detailEl);
         }
         detailEl.textContent = detail;
+    }
+}
+
+// Map status to codicon classes
+function getStatusIconClass(status) {
+    switch ((status || '').toLowerCase()) {
+        case 'success':
+            return 'codicon codicon-pass'; // green via CSS
+        case 'failed':
+            return 'codicon codicon-error'; // red via CSS
+        case 'running':
+            return 'codicon codicon-sync';
+        case 'cancelled':
+            return 'codicon codicon-circle-slash';
+        case 'pending':
+        default:
+            return 'codicon codicon-circle-outline'; // hollow gray circle
     }
 }
 

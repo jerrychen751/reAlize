@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="${cssUri}">
+    <link rel="stylesheet" href="${codiconCssUri}">
+    <title>reAlize: AI Debugger</title>
+</head>
+<body>
+    <div class="background-animation"></div>
+    <div id="spotlight" class="spotlight"></div>
+
+    <div class="glass-container">
+    <div class="toolbar">
+        <button id="continue" title="Continue" onclick="CALL_CONTINUE();"><i class="codicon codicon-debug-continue"></i></button>
+        <button id="step-over" title="Step Over" onclick="CALL_STEP_OVER();"><i class="codicon codicon-debug-step-over"></i></button>
+        <button id="step-into" title="Step Into" onclick="CALL_STEP_INTO();"><i class="codicon codicon-debug-step-into"></i></button>
+        <button id="step-out" title="Step Out" onclick="CALL_STEP_OUT();"><i class="codicon codicon-debug-step-out"></i></button>
+        <button id="restart" title="Restart" onclick="CALL_RESTART();"><i class="codicon codicon-debug-restart"></i></button>
+        <button id="stop" title="Stop" onclick="CALL_STOP();"><i class="codicon codicon-debug-stop"></i></button>
+        <button id="refresh-context" class="right" title="Refresh context" onclick="CALL_REFRESH_CONTEXT();"><i class="codicon codicon-refresh"></i></button>
+    </div>
+
+    <div class="main chat-grid">
+        <section class="panel chat-panel" id="chat-panel">
+            <header>
+                <h2>reAlize Assistant</h2>
+                <p class="subtitle">Ask a question or describe the issue, and reAlize will propose a plan.</p>
+            </header>
+            <div id="chat-log" class="chat-log"></div>
+            <div id="plan-status" class="status"></div>
+            <div class="chat-input-row">
+                <input id="chat-input" type="text" placeholder="Describe your issue or ask a question…" autocomplete="off" />
+                <button id="chat-send" class="primary" title="Send"><i class="codicon codicon-send"></i></button>
+            </div>
+        </section>
+
+        <section class="panel" id="context-panel">
+            <header>
+                <h2>Context Snapshot</h2>
+                <p class="subtitle">Sent to the model for reasoning.</p>
+            </header>
+            <pre id="context-data" class="context"></pre>
+        </section>
+    </div>
+    </div>
+
+    <script src="${jsUri}"></script>
+</body>
+</html>

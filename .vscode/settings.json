@@ -1,0 +1,9 @@
+{
+  "java.configuration.updateBuildConfiguration": "interactive",
+  "java.project.sourcePaths": [
+    "test/java/src"
+  ],
+  "java.project.outputPath": "test/java/out"
+}
+
+

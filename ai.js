@@ -1,0 +1,325 @@
+const OpenAI = require('openai');
+
+const SYSTEM_PROMPT = `You are reAlize, an expert AI debugging copilot that collaborates with a VS Code extension.
+Respond **only** with JSON that matches this schema:
+{
+  "title": string,
+  "summary": string,
+  "steps": [
+    {
+      "id": string,
+      "label": string,
+      "detail"?: string,
+      "action": {
+        "type": "comment" | "command" | "setBreakpoint" | "removeBreakpoint" | "editFile" | "pause" | "continue" | "stepOver" | "stepInto" | "stepOut" | "restart" | "stop",
+        "command"?: string,
+        "arguments"?: any[],
+        "file"?: string,
+        "line"?: number,
+        "column"?: number,
+        "condition"?: string,
+        "hitCondition"?: string,
+        "logMessage"?: string,
+        "rationale"?: string,
+        "preview"?: string,
+        "changes"?: { "range"?: { "startLine"?: number, "startColumn"?: number, "endLine"?: number, "endColumn"?: number }, "newText": string }[]
+      }
+    }
+  ]
+}
+Use concise ids ("step-1" etc.). For comment actions, set "action": {"type":"comment","message":string}. Never include extra keys.
+`;
+
+class OpenAIClient {
+  constructor(apiKey, logger) {
+    this.client = new OpenAI({ apiKey, timeout: 60000 });
+    this.logger = typeof logger === 'function' ? logger : null;
+  }
+
+  _log(event, data) {
+    if (!this.logger) return;
+    try {
+      this.logger(event, data);
+    } catch {}
+  }
+
+  async chat(text) {
+    this._log('chat.start', { promptLength: text?.length || 0 });
+    const started = Date.now();
+    const r = await this.client.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: text }]
+    });
+    const durationMs = Date.now() - started;
+    const content = r.choices?.[0]?.message?.content || '';
+    
+    // Log the complete raw response to the output channel
+    this._log('chat.rawResponse', { 
+      durationMs, 
+      responseLength: content.length,
+      fullRawResponse: content
+    });
+    
+    // Also log the full raw response as a separate detailed entry for easier reading
+    this._log('chat.fullRawContent', content);
+    
+    return content;
+  }
+
+  async parseJsonFromText(text) {
+    if (!text) return null;
+    
+    this._log("enditall", text);
+    let candidate = text;
+    
+    // Try to extract from code fence first
+    const fence = candidate.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence) {
+      candidate = fence[1].trim();
+    }
+    
+    // Attempt 1: Direct parse
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Attempt 2: Extract JSON object using regex
+      const braceMatch = candidate.match(/\{[\s\S]*\}/);
+      if (braceMatch) {
+        try {
+          return JSON.parse(braceMatch[0]);
+        } catch {
+          // Attempt 3: Find first { to last } (handles incomplete responses)
+          const firstBrace = candidate.indexOf('{');
+          const lastBrace = candidate.lastIndexOf('}');
+          if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+            const extracted = candidate.slice(firstBrace, lastBrace + 1);
+            try {
+              return JSON.parse(extracted);
+            } catch {
+              // Attempt 4: Try to fix common JSON issues
+              return attemptJsonRepair(extracted);
+            }
+          }
+        }
+      }
+    }
+    
+    return null;
+  }
+
+  async generatePlan(contextPayload) {
+    const userContent = JSON.stringify(contextPayload, null, 2);
+    this._log('generatePlan.start', {
+      promptLength: userContent.length,
+      callStack: contextPayload?.callStack?.length || 0,
+      scopes: contextPayload?.scopes?.length || 0,
+      relevantSources: contextPayload?.relevantSources?.length || 0
+    });
+    const started = Date.now();
+    try {
+      const response = await this.client.chat.completions.create({
+        model: 'gpt-4o-mini',
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userContent }
+        ]
+      });
+      const durationMs = Date.now() - started;
+      const raw = response.choices?.[0]?.message?.content || '';
+      
+      // Log the complete raw response to the output channel
+      this._log('generatePlan.rawResponse', { 
+        durationMs, 
+        rawLength: raw.length,
+        fullRawResponse: raw  // Log the complete raw response
+      });
+      
+      // Also log the full raw response as a separate detailed entry for easier reading
+      this._log('generatePlan.fullRawContent', raw);
+      
+      const parsed = await this.parseJsonFromText(raw);
+      if (!parsed) {
+        this._log('generatePlan.parseFailed', { 
+          rawLength: raw.length,
+          rawPreview: raw.slice(0, 1000),
+          parseAttempts: tryAllParseAttempts(raw)
+        });
+        throw new Error(`AI did not return a valid plan. Raw response length: ${raw.length}, Preview: ${raw.slice(0, 200)}...`);
+      }
+      const normalised = normalisePlan(parsed);
+      try { normalised.__raw = raw; } catch {}
+      this._log('generatePlan.success', { steps: normalised.steps?.length || 0 });
+      return normalised;
+    } catch (error) {
+      this._log('generatePlan.error', { durationMs: Date.now() - started, error: String(error?.message || error) });
+      throw error;
+    }
+  }
+}
+
+function tryAllParseAttempts(text) {
+  const attempts = [];
+  
+  // Attempt 1: Direct parse
+  try {
+    JSON.parse(text.trim());
+    attempts.push({ method: 'direct', success: true });
+  } catch (e) {
+    attempts.push({ method: 'direct', success: false, error: e.message });
+  }
+  
+  // Attempt 2: Code fence extraction
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) {
+    try {
+      JSON.parse(fence[1].trim());
+      attempts.push({ method: 'fence', success: true });
+    } catch (e) {
+      attempts.push({ method: 'fence', success: false, error: e.message });
+    }
+  }
+  
+  // Attempt 3: Brace matching
+  const braceMatch = text.match(/\{[\s\S]*\}/);
+  if (braceMatch) {
+    try {
+      JSON.parse(braceMatch[0]);
+      attempts.push({ method: 'brace', success: true });
+    } catch (e) {
+      attempts.push({ method: 'brace', success: false, error: e.message });
+    }
+  }
+  
+  // Attempt 4: Find first { to last }
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const extracted = text.slice(firstBrace, lastBrace + 1);
+      JSON.parse(extracted);
+      attempts.push({ method: 'firstToLast', success: true });
+    } catch (e) {
+      attempts.push({ method: 'firstToLast', success: false, error: e.message });
+    }
+  }
+  
+  return attempts;
+}
+
+function attemptJsonRepair(jsonStr) {
+  try {
+    // Common fixes for malformed JSON
+    let fixed = jsonStr;
+    
+    // Fix unescaped quotes in strings
+    fixed = fixed.replace(/(?<!\\)"/g, '\\"');
+    
+    // Remove trailing commas
+    fixed = fixed.replace(/,(\s*[}\]])/g, '$1');
+    
+    // Add missing closing brackets/braces if the JSON seems incomplete
+    const openBraces = (fixed.match(/\{/g) || []).length;
+    const closeBraces = (fixed.match(/\}/g) || []).length;
+    const openBrackets = (fixed.match(/\[/g) || []).length;
+    const closeBrackets = (fixed.match(/\]/g) || []).length;
+    
+    // Add missing closing braces
+    for (let i = 0; i < openBraces - closeBraces; i++) {
+      fixed += '}';
+    }
+    
+    // Add missing closing brackets
+    for (let i = 0; i < openBrackets - closeBrackets; i++) {
+      fixed += ']';
+    }
+    
+    return JSON.parse(fixed);
+  } catch {
+    return null;
+  }
+}
+
+function normalisePlan(plan) {
+  const safePlan = {
+    title: typeof plan.title === 'string' && plan.title.trim() ? plan.title.trim() : 'AI Debug Plan',
+    summary: typeof plan.summary === 'string' ? plan.summary.trim() : '',
+    steps: []
+  };
+  if (Array.isArray(plan.steps)) {
+    let counter = 1;
+    for (const step of plan.steps) {
+      if (!step || typeof step !== 'object') continue;
+      const id = typeof step.id === 'string' && step.id ? step.id : `step-${counter++}`;
+      const label = typeof step.label === 'string' && step.label ? step.label : id;
+      const detail = typeof step.detail === 'string' ? step.detail : '';
+      const action = normaliseAction(step.action);
+      if (!action) continue;
+      safePlan.steps.push({ id, label, detail, action });
+    }
+  }
+  if (safePlan.steps.length === 0) {
+    safePlan.steps.push({ id: 'step-1', label: 'Review debugger state manually', detail: '', action: { type: 'comment', message: 'No actionable steps generated.' } });
+  }
+  return safePlan;
+}
+
+function normaliseAction(action) {
+  if (!action || typeof action !== 'object') return null;
+  const type = typeof action.type === 'string' ? action.type : 'comment';
+  switch (type) {
+    case 'comment':
+      return { type: 'comment', message: typeof action.message === 'string' ? action.message : '' };
+    case 'command':
+      if (typeof action.command !== 'string') return null;
+      return { type: 'command', command: action.command, arguments: Array.isArray(action.arguments) ? action.arguments : [] };
+    case 'setBreakpoint':
+    case 'removeBreakpoint':
+      return {
+        type,
+        file: typeof action.file === 'string' ? action.file : '',
+        line: isFiniteNumber(action.line) ? action.line : undefined,
+        column: isFiniteNumber(action.column) ? action.column : undefined,
+        condition: typeof action.condition === 'string' ? action.condition : undefined,
+        hitCondition: typeof action.hitCondition === 'string' ? action.hitCondition : undefined,
+        logMessage: typeof action.logMessage === 'string' ? action.logMessage : undefined,
+        enabled: typeof action.enabled === 'boolean' ? action.enabled : undefined
+      };
+    case 'editFile':
+      return {
+        type,
+        file: typeof action.file === 'string' ? action.file : '',
+        rationale: typeof action.rationale === 'string' ? action.rationale : undefined,
+        preview: typeof action.preview === 'string' ? action.preview : undefined,
+        changes: Array.isArray(action.changes) ? action.changes.map(mapChange).filter(Boolean) : []
+      };
+    case 'pause':
+    case 'continue':
+    case 'stepOver':
+    case 'stepInto':
+    case 'stepOut':
+    case 'restart':
+    case 'stop':
+      return { type };
+    default:
+      return null;
+  }
+}
+
+function mapChange(change) {
+  if (!change || typeof change !== 'object') return null;
+  const newText = typeof change.newText === 'string' ? change.newText : typeof change.text === 'string' ? change.text : '';
+  const range = change.range && typeof change.range === 'object' ? {
+    startLine: isFiniteNumber(change.range.startLine) ? change.range.startLine : undefined,
+    startColumn: isFiniteNumber(change.range.startColumn) ? change.range.startColumn : undefined,
+    endLine: isFiniteNumber(change.range.endLine) ? change.range.endLine : undefined,
+    endColumn: isFiniteNumber(change.range.endColumn) ? change.range.endColumn : undefined
+  } : undefined;
+  return { range, newText };
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+module.exports = { OpenAIClient };

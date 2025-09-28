@@ -755,7 +755,7 @@ function activate(context) {
                 const isStartPlan = message.request === 'startPlan';
                 if (isStartPlan) {
                     try { isManualPlanGenerating = true; logDebug('manualPlan.begin'); } catch {}
-                    try { vscode.window.showInformationMessage('reAlize: Sending plan request to OpenAI…'); } catch {}
+                    try { vscode.window.showInformationMessage('reAlize: Sending plan request to reAlize...'); } catch {}
                 }
 
                 let handled;

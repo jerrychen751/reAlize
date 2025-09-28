@@ -114,7 +114,7 @@ class MessageHandler {
         });
         let planResponse;
         try {
-            try { vscode.window.showInformationMessage('reAlize: Sending plan request to OpenAI…'); } catch {}
+            try { vscode.window.showInformationMessage('reAlize: Sending plan request to reAlize...'); } catch {}
             planResponse = await client.generatePlan(contextPayload);
         } catch (error) {
             const errorMessage = String(error?.message || error);

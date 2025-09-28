@@ -200,9 +200,9 @@ function CALL_PROACTIVE_TOGGLE(enabled) {
             <p><strong>Proactive Mode is now active.</strong></p>
             <p>This will:</p>
             <ul>
-                <li>Send your code context to OpenAI API every 30 seconds</li>
-                <li>Use your OpenAI API quota</li>
-                <li>Generate background code suggestions</li>
+                <li>Automatically provide code context to reAlize.</li>
+                <li>Use your reAlize quota.</li>
+                <li>Generate suggestions in the background at smart intervals.</li>
             </ul>
             <p>You can disable it anytime using the toggle in the toolbar.</p>
         `;

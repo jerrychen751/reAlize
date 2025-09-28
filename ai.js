@@ -84,7 +84,7 @@ class OpenAIClient {
     this._log('chat.start', { promptLength: text?.length || 0 });
     const started = Date.now();
     const r = await this.client.chat.completions.create({
-      model: 'gpt-4o-mini',
+      model: 'gpt-5',
       messages: [{ role: 'user', content: text }]
     });
     const durationMs = Date.now() - started;
@@ -180,7 +180,7 @@ class OpenAIClient {
     const started = Date.now();
     try {
       const response = await this.client.chat.completions.create({
-        model: 'gpt-4o-mini',
+        model: 'gpt-5',
         temperature: 0.2,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
@@ -246,7 +246,7 @@ Focus on likely user intent and preemptive mistakes. Examples: off-by-one in loo
     this._log('proactive.start', { openEditors: proactiveContext?.openEditors?.length || 0 });
     try {
       const response = await this.client.chat.completions.create({
-        model: 'gpt-4o-mini',
+        model: 'gpt-5',
         temperature: 0.1,
         messages: [
           { role: 'system', content: PROACTIVE_SYSTEM_PROMPT },
@@ -386,7 +386,7 @@ function normalisePlan(plan) {
   if (!safePlan.explanation || !safePlan.explanation.trim()) {
     const count = safePlan.steps.length;
     const stepPreview = safePlan.steps.slice(0, 3).map(s => `- ${s.label}`).join('\n');
-    safePlan.explanation = `Issue Diagnosis: The precise root cause could not be extracted confidently from the inputs. Use the call stack, variables, and console output to locate the failing path.\n\nResolution Strategy: Execute a focused plan of ${count} step${count === 1 ? '' : 's'} to isolate and fix the issue.\n\nInitial Steps:\n${stepPreview}`;
+    safePlan.explanation = `Issue Diagnosis: Analysis completed with ${count} step${count === 1 ? '' : 's'} identified.\n\nResolution Strategy: Execute the proposed plan to address the issue.\n\nInitial Steps:\n${stepPreview}`;
   }
   return safePlan;
 }

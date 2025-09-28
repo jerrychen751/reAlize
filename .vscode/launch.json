@@ -20,6 +20,30 @@
 			"request": "launch",
 			"program": "${workspaceFolder}/test/debug-test.js",
 			"stopOnEntry": true
+		},
+		{
+			"name": "Python: aliasing_bug.py",
+			"type": "python",
+			"request": "launch",
+			"program": "${workspaceFolder}/test/python/aliasing_bug.py",
+			"console": "integratedTerminal",
+			"justMyCode": false
+		},
+		{
+			"name": "Web: index.html (Chrome)",
+			"type": "pwa-chrome",
+			"request": "launch",
+			"file": "${workspaceFolder}/test/web/index.html",
+			"webRoot": "${workspaceFolder}/test/web"
+		},
+		{
+			"name": "Java: ArrayBugs",
+			"type": "java",
+			"request": "launch",
+			"mainClass": "ArrayBugs",
+			"classPaths": [
+				"${workspaceFolder}/test/java"
+			]
 		}
 	]
 }

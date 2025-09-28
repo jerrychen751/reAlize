@@ -643,9 +643,8 @@ async function executePlanStep(step) {
                 const uri = await resolveFileUri(action.file);
                 if (!uri) throw new Error(`Unable to resolve file ${action.file}`);
                 const approveLabel = 'Apply Changes';
-                const cancelLabel = 'Cancel';
                 const message = action.rationale || `Apply reAlize intelligent refactoring to ${getRelativePath(uri.fsPath)}?`;
-                const answer = await vscode.window.showInformationMessage(message, { modal: true, detail: action.preview || '' }, approveLabel, cancelLabel);
+                const answer = await vscode.window.showInformationMessage(message, { modal: true, detail: action.preview || '' }, approveLabel);
                 if (answer !== approveLabel) {
                     return { status: STEP_STATUS.cancelled, detail: 'User declined changes.' };
                 }

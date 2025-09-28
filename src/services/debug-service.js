@@ -296,6 +296,53 @@ class DebugService {
         });
         return payload;
     }
+
+    /**
+     * Build a lightweight, code-only context for proactive background checks.
+     * Does NOT query any debug session or runtime variables.
+     */
+    async buildProactiveContext() {
+        const started = Date.now();
+        this.logDebug('buildProactiveContext.begin');
+        try {
+            const editors = vscode.window.visibleTextEditors || [];
+            const files = [];
+            for (const editor of editors) {
+                try {
+                    const doc = editor.document;
+                    const isFile = doc?.uri?.scheme === 'file';
+                    const fsPath = isFile ? doc.uri.fsPath : (doc?.uri ? doc.uri.toString(true) : 'untitled');
+                    const filePath = isFile ? getRelativePath(fsPath) : fsPath;
+                    const fullText = doc.getText();
+                    const maxChars = 20000;
+                    const textPreview = fullText.length > maxChars ? `${fullText.slice(0, maxChars)}\n/* ...truncated ${fullText.length - maxChars} chars ... */` : fullText;
+                    files.push({
+                        file: filePath,
+                        language: doc.languageId,
+                        isDirty: !!doc.isDirty,
+                        selection: {
+                            start: { line: editor.selection.start.line + 1, character: editor.selection.start.character + 1 },
+                            end: { line: editor.selection.end.line + 1, character: editor.selection.end.character + 1 }
+                        },
+                        text: textPreview
+                    });
+                } catch (err) {
+                    this.logInfo(`buildProactiveContext.editorError: ${String(err)}`);
+                }
+            }
+
+            const payload = {
+                timestamp: new Date().toISOString(),
+                workspace: this.getWorkspaceSnapshot(),
+                openEditors: files
+            };
+            this.logDebug('buildProactiveContext.end', { durationMs: Date.now() - started, editors: files.length });
+            return payload;
+        } catch (error) {
+            this.logInfo(`buildProactiveContext error: ${String(error)}`);
+            return { timestamp: new Date().toISOString(), workspace: this.getWorkspaceSnapshot(), openEditors: [] };
+        }
+    }
 }
 
 module.exports = { DebugService };

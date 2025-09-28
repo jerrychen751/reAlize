@@ -56,6 +56,39 @@
             "console"
           ],
           "description": "Names or prefixes (end with *) to hide in Global scope."
+        },
+        "reAlize.proactiveChecks.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable proactive background code checks and suggestions in chat."
+        },
+        "reAlize.proactiveChecks.intervalMs": {
+          "type": "number",
+          "default": 30000,
+          "minimum": 5000,
+          "maximum": 600000,
+          "description": "Base interval (ms) between proactive code checks. Actual interval increases with Fibonacci backoff for similar issues."
+        },
+        "reAlize.proactiveChecks.similarityThreshold": {
+          "type": "number",
+          "default": 0.7,
+          "minimum": 0.1,
+          "maximum": 1.0,
+          "description": "Similarity threshold (0.0-1.0) for detecting similar issues. Higher values require more similarity to trigger backoff."
+        },
+        "reAlize.proactiveChecks.maxBackoffLevel": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 15,
+          "description": "Maximum Fibonacci backoff level. Higher values allow longer delays between similar issue checks."
+        },
+        "reAlize.proactiveChecks.resetThresholdMs": {
+          "type": "number",
+          "default": 300000,
+          "minimum": 60000,
+          "maximum": 3600000,
+          "description": "Time (ms) without similar issues before resetting backoff level to 0."
         }
       }
     },
@@ -68,6 +101,11 @@
       {
         "command": "reAlize.gatherDebugInfo",
         "title": "reAlize: Gather Debug Info",
+        "category": "reAlize"
+      },
+      {
+        "command": "reAlize.resetProactiveBackoff",
+        "title": "reAlize: Reset Proactive Backoff",
         "category": "reAlize"
       },
       {

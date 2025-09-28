@@ -20,6 +20,10 @@
         <button id="restart" title="Restart" onclick="CALL_RESTART();"><i class="codicon codicon-debug-restart"></i></button>
         <button id="stop" title="Stop" onclick="CALL_STOP();"><i class="codicon codicon-debug-stop"></i></button>
         <button id="refresh-context" class="right" title="Refresh context" onclick="CALL_REFRESH_CONTEXT();"><i class="codicon codicon-refresh"></i></button>
+        <div class="right-toggle">
+            <label for="proactive-toggle">Proactive Mode</label>
+            <input type="checkbox" id="proactive-toggle" onchange="CALL_PROACTIVE_TOGGLE(this.checked);" />
+        </div>
     </div>
 
     <div class="main chat-grid">

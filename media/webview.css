@@ -150,6 +150,83 @@ body {
     background: rgba(120, 120, 120, 0.15);
 }
 
+/* Proactive bubble: visually distinct to stand out */
+.chat-bubble.proactive-bubble {
+    border: 1px solid transparent;
+    background: linear-gradient(var(--vscode-editorWidget-background), var(--vscode-editorWidget-background)) padding-box,
+                linear-gradient(90deg, #ffd166, #06d6a0, #118ab2) border-box;
+}
+
+/* Warning bubble: distinct styling for proactive mode warnings */
+.chat-bubble.warning-bubble {
+    border: 1px solid var(--vscode-notificationsWarningIcon-foreground, #f2c94c);
+    background: var(--vscode-editorWidget-background);
+    box-shadow: 0 0 8px rgba(242, 201, 76, 0.2);
+}
+.proactive-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+.proactive-summary {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    margin-bottom: 6px;
+}
+.proactive-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.proactive-item {
+    border: 1px dashed var(--vscode-editorWidget-border);
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+.proactive-item.sev-info { border-color: var(--vscode-notificationsInfoIcon-foreground, #2f80ed); }
+.proactive-item.sev-warning { border-color: var(--vscode-notificationsWarningIcon-foreground, #f2c94c); }
+.proactive-item.sev-error { border-color: var(--vscode-notificationsErrorIcon-foreground, #eb5757); }
+.proactive-message { font-size: 12px; font-weight: 600; }
+.proactive-hint { font-size: 12px; color: var(--vscode-descriptionForeground); margin-top: 4px; }
+
+/* Warning bubble specific styles */
+.warning-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: var(--vscode-notificationsWarningIcon-foreground, #f2c94c);
+}
+
+.warning-header .codicon {
+    font-size: 14px;
+}
+
+.warning-message {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--vscode-editor-foreground);
+}
+
+.warning-message p {
+    margin: 0 0 6px 0;
+}
+
+.warning-message ul {
+    margin: 6px 0;
+    padding-left: 16px;
+}
+
+.warning-message li {
+    margin: 2px 0;
+}
+
 .chat-bubble h3 {
     margin: 0 0 6px 0;
     font-size: 13px;
@@ -298,6 +375,49 @@ body.vscode-dark .panel:hover {
 
 .toolbar .right {
     margin-left: auto;
+    margin-right: 8px;
+}
+
+.right-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 0;
+    margin-right: 8px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: var(--vscode-editorWidget-background);
+    border: 1px solid var(--vscode-editorWidget-border);
+    transition: background-color 0.2s ease;
+}
+
+.right-toggle:hover {
+    background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.1));
+}
+
+.right-toggle label {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+    cursor: pointer;
+    font-weight: 500;
+    user-select: none;
+}
+
+.right-toggle input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+    accent-color: var(--vscode-button-background);
+    opacity: 0.8;
+    transition: opacity 0.2s ease;
+}
+
+.right-toggle input[type="checkbox"]:hover {
+    opacity: 1;
+}
+
+.right-toggle input[type="checkbox"]:checked {
+    opacity: 1;
 }
 
 /* Debug toolbar icon colors (match VS Code theme) */
@@ -459,6 +579,21 @@ textarea {
 
 .status[data-state="error"] {
     color: var(--vscode-errorForeground);
+}
+
+/* Cancel button inline with status */
+.status .status-cancel {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    cursor: pointer;
+    padding: 0 2px;
+    margin-left: 6px;
+    vertical-align: middle;
+}
+.status .status-cancel:hover {
+    color: var(--vscode-foreground);
 }
 
 .summary {

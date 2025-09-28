@@ -114,6 +114,7 @@ class MessageHandler {
         });
         let planResponse;
         try {
+            try { vscode.window.showInformationMessage('reAlize: Sending plan request to OpenAI…'); } catch {}
             planResponse = await client.generatePlan(contextPayload);
         } catch (error) {
             const errorMessage = String(error?.message || error);
@@ -121,7 +122,11 @@ class MessageHandler {
             this.logDebug('startPlan.error', { requestId, error: errorMessage });
             planResponse = this._buildFallbackPlan(promptText, contextPayload, errorMessage);
         }
-        const mappedSteps = Array.isArray(planResponse.steps)
+        // Guard against unexpected null/undefined planResponse from client
+        if (!planResponse || typeof planResponse !== 'object') {
+            planResponse = this._buildFallbackPlan(promptText, contextPayload, 'no plan returned');
+        }
+        const mappedSteps = Array.isArray(planResponse?.steps)
             ? planResponse.steps.map((step, index) => {
                 const isStringStep = typeof step === 'string';
                 const id = (step && step.id) || `step-${index + 1}`;
@@ -138,8 +143,8 @@ class MessageHandler {
             prompt: promptText,
             context: contextPayload,
             steps: mappedSteps,
-            summary: planResponse.summary || '',
-            title: planResponse.title || 'AI Debug Plan'
+            summary: planResponse?.summary || '',
+            title: planResponse?.title || 'AI Debug Plan'
         };
         this.postWebviewEvent(panel, 'planReady', {
             plan: {

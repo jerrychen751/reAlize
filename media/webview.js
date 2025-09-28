@@ -11,6 +11,7 @@ const chatInput = /** @type {any} */ (document.getElementById('chat-input'));
 const chatSendButton = /** @type {any} */ (document.getElementById('chat-send'));
 const planStatus = document.getElementById('plan-status');
 let currentPlanStepsContainer = null; // <ol> inside last AI plan bubble
+let suppressPlanRender = false;
 //
 
 // Other panels
@@ -29,6 +30,13 @@ function getPlanContainer() {
         contextPanel.appendChild(container);
     }
     return container;
+}
+
+function cancelCurrentPlanRender() {
+    suppressPlanRender = true;
+    try { setPlanStatus(''); } catch {}
+    try { chatPanel?.classList.remove('ai-thinking'); contextPanel?.classList.remove('ai-thinking'); } catch {}
+    try { const container = getPlanContainer(); if (container) container.innerHTML = ''; } catch {}
 }
 
 // Build a nicer, structured chat bubble for the explanation
@@ -170,6 +178,40 @@ function CALL_STEP_OUT() { sendMessage({ command: 'workbench.action.debug.stepOu
 function CALL_RESTART() { sendMessage({ command: 'workbench.action.debug.restart' }); }
 function CALL_STOP() { sendMessage({ command: 'workbench.action.debug.stop' }); }
 function CALL_REFRESH_CONTEXT() { sendMessage({ request: 'refreshContext', prompt: chatInput?.value || '' }); }
+function CALL_PROACTIVE_TOGGLE(enabled) { 
+    if (enabled) {
+        // Show warning message in chat when enabling proactive mode
+        const warningContainer = document.createElement('div');
+        warningContainer.className = 'chat-bubble warning-bubble';
+        
+        const header = document.createElement('div');
+        header.className = 'warning-header';
+        const icon = document.createElement('i');
+        icon.className = 'codicon codicon-warning';
+        const headerText = document.createElement('span');
+        headerText.textContent = 'Proactive Mode Enabled';
+        header.appendChild(icon);
+        header.appendChild(headerText);
+        warningContainer.appendChild(header);
+        
+        const message = document.createElement('div');
+        message.className = 'warning-message';
+        message.innerHTML = `
+            <p><strong>Proactive Mode is now active.</strong></p>
+            <p>This will:</p>
+            <ul>
+                <li>Send your code context to OpenAI API every 30 seconds</li>
+                <li>Use your OpenAI API quota</li>
+                <li>Generate background code suggestions</li>
+            </ul>
+            <p>You can disable it anytime using the toggle in the toolbar.</p>
+        `;
+        warningContainer.appendChild(message);
+        
+        appendChatMessage('ai', warningContainer);
+    }
+    sendMessage({ request: 'toggleProactive', enabled }); 
+}
 
 window.CALL_CONTINUE = CALL_CONTINUE;
 window.CALL_STEP_OVER = CALL_STEP_OVER;
@@ -178,6 +220,7 @@ window.CALL_STEP_OUT = CALL_STEP_OUT;
 window.CALL_RESTART = CALL_RESTART;
 window.CALL_STOP = CALL_STOP;
 window.CALL_REFRESH_CONTEXT = CALL_REFRESH_CONTEXT;
+window.CALL_PROACTIVE_TOGGLE = CALL_PROACTIVE_TOGGLE;
 
 // Chat send handlers
 if (chatSendButton) {
@@ -187,6 +230,7 @@ if (chatSendButton) {
             setPlanStatus('Describe what you need help with first.');
             return;
         }
+        suppressPlanRender = false;
         appendChatMessage('user', prompt);
         chatInput.value = '';
         setPlanStatus('Generating plan…', 'loading');
@@ -218,6 +262,16 @@ function setPlanStatus(text, type = 'info') {
                 span.textContent = ch === ' ' ? '\u00A0' : ch;
                 planStatus.appendChild(span);
             }
+            // Add cancel button to allow suppressing the upcoming render
+            const cancelBtn = document.createElement('button');
+            cancelBtn.className = 'status-cancel';
+            cancelBtn.title = 'Cancel';
+            cancelBtn.setAttribute('aria-label', 'Cancel');
+            const cancelIcon = document.createElement('i');
+            cancelIcon.className = 'codicon codicon-close';
+            cancelBtn.appendChild(cancelIcon);
+            cancelBtn.addEventListener('click', () => { cancelCurrentPlanRender(); });
+            planStatus.appendChild(cancelBtn);
             return;
         } catch {}
     }
@@ -267,6 +321,7 @@ function renderPlan(plan) {
 }
 
 function safeRenderPlan(plan) {
+    if (suppressPlanRender) return;
     try {
         renderPlan(plan);
     } catch (err) {
@@ -477,6 +532,12 @@ window.addEventListener('message', event => {
     // Fast-path safeguard: if a plan object is present, render it regardless of type matching
     try {
         if (message && message.plan && Array.isArray(message.plan.steps)) {
+            if (suppressPlanRender) {
+                setPlanStatus('');
+                chatPanel?.classList.remove('ai-thinking');
+                contextPanel?.classList.remove('ai-thinking');
+                return;
+            }
             setPlanStatus('Plan ready.');
             safeRenderPlan(message.plan);
             if (message.context) updateContext(message.context);
@@ -514,11 +575,23 @@ window.addEventListener('message', event => {
             console.log('[reAlize] Console output:', message.lines);
             break;
         case 'planLoading':
+            if (suppressPlanRender) {
+                setPlanStatus('');
+                chatPanel?.classList.remove('ai-thinking');
+                contextPanel?.classList.remove('ai-thinking');
+                break;
+            }
             setPlanStatus('Generating plan…', 'loading');
             chatPanel?.classList.add('ai-thinking');
             contextPanel?.classList.add('ai-thinking');
             break;
         case 'planReady':
+            if (suppressPlanRender) {
+                setPlanStatus('');
+                chatPanel?.classList.remove('ai-thinking');
+                contextPanel?.classList.remove('ai-thinking');
+                break;
+            }
             setPlanStatus('Plan ready.');
             safeRenderPlan(message.plan);
             if (message.context) updateContext(message.context);
@@ -544,6 +617,7 @@ window.addEventListener('message', event => {
             contextPanel?.classList.remove('ai-thinking');
             break;
         case 'planStepUpdate':
+            if (suppressPlanRender) { break; }
             updateStepStatus(message.stepId, message.status, message.detail);
     try {
         const anyRunning = document.querySelector('.step-status.running');
@@ -558,6 +632,12 @@ window.addEventListener('message', event => {
             break;
         case 'contextSnapshot':
             updateContext(message.context);
+            break;
+        case 'proactiveInsights':
+            try { renderProactiveInsights(message); } catch (e) { console.error('[reAlize:webview] proactive render error', e); }
+            break;
+        case 'proactiveState':
+            try { updateProactiveToggle(message.enabled); } catch (e) { console.error('[reAlize:webview] proactive state error', e); }
             break;
         default:
             console.warn('[reAlize] Unknown message', message);
@@ -583,6 +663,7 @@ function updateButtonState(isDebugging) {
 sendMessage({ request: 'ready' });
 sendMessage({ request: 'breakpoints' });
 sendMessage({ request: 'console' });
+sendMessage({ request: 'getProactiveState' });
 
 // --- Chat helpers
 function appendChatMessage(role, content) {
@@ -621,3 +702,67 @@ if (spotlight) {
 }
 
 // Cursor halo removed per design update
+
+function renderProactiveInsights(payload) {
+    if (!payload) return;
+    const { title, summary, insights } = payload;
+    const container = document.createElement('div');
+    container.className = 'chat-bubble proactive-bubble';
+
+    const header = document.createElement('div');
+    header.className = 'proactive-header';
+    const icon = document.createElement('i');
+    icon.className = 'codicon codicon-lightbulb';
+    const headerText = document.createElement('span');
+    headerText.textContent = title || 'Proactive Suggestions';
+    header.appendChild(icon);
+    header.appendChild(headerText);
+    container.appendChild(header);
+
+    if (summary) {
+        const p = document.createElement('div');
+        p.className = 'proactive-summary';
+        p.appendChild(renderRichText(summary));
+        container.appendChild(p);
+    }
+
+    if (Array.isArray(insights) && insights.length > 0) {
+        const list = document.createElement('ul');
+        list.className = 'proactive-list';
+        for (const it of insights) {
+            const li = document.createElement('li');
+            li.className = `proactive-item sev-${it.severity || 'warning'}`;
+            const lineInfo = it.line ? ` (line ${it.line})` : '';
+            const fileInfo = it.file ? `${it.file}${lineInfo}` : '';
+            const title = document.createElement('div');
+            title.className = 'proactive-message';
+            title.appendChild(renderRichText(`${it.message || ''}${fileInfo ? ` — ${fileInfo}` : ''}`));
+            li.appendChild(title);
+            if (it.hint) {
+                const hint = document.createElement('div');
+                hint.className = 'proactive-hint';
+                hint.appendChild(renderRichText(it.hint));
+                li.appendChild(hint);
+            }
+            if (it.codeSample) {
+                const pre = document.createElement('pre');
+                pre.className = 'code-block';
+                const code = document.createElement('code');
+                code.textContent = it.codeSample;
+                pre.appendChild(code);
+                li.appendChild(pre);
+            }
+            list.appendChild(li);
+        }
+        container.appendChild(list);
+    }
+
+    appendChatMessage('ai', container);
+}
+
+function updateProactiveToggle(enabled) {
+    const toggle = document.getElementById('proactive-toggle');
+    if (toggle && toggle instanceof HTMLInputElement) {
+        toggle.checked = !!enabled;
+    }
+}

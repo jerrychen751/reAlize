@@ -43,8 +43,26 @@ Additional requirements for better UX in the assistant:
 
 class OpenAIClient {
   constructor(apiKey, logger) {
-    this.client = new OpenAI({ apiKey, timeout: 60000 });
+    this.client = new OpenAI({ apiKey });
     this.logger = typeof logger === 'function' ? logger : null;
+    this.guardEnabled = false; // Default to off
+    this.lastIssues = new Set();
+    this.lastCallTimestamp = 0;
+  }
+
+  setGuardEnabled(enabled) {
+    this.guardEnabled = !!enabled;
+    this._log('setGuardEnabled', { enabled: this.guardEnabled });
+  }
+
+  _areIssuesSame(newIssues) {
+    // If there are no issues at all, treat as different so we don't skip
+    if (!newIssues || newIssues.size === 0) return false;
+    if (newIssues.size !== this.lastIssues.size) return false;
+    for (const issue of newIssues) {
+      if (!this.lastIssues.has(issue)) return false;
+    }
+    return true;
   }
 
   _log(event, data) {
@@ -119,6 +137,8 @@ class OpenAIClient {
   }
 
   async generatePlan(contextPayload) {
+    // Manual plan requests should always run; no cooldown or issue-based gating
+
     const userContent = JSON.stringify(contextPayload, null, 2);
     this._log('generatePlan.start', {
       promptLength: userContent.length,
@@ -126,6 +146,29 @@ class OpenAIClient {
       scopes: contextPayload?.scopes?.length || 0,
       relevantSources: contextPayload?.relevantSources?.length || 0
     });
+
+    const promise = this._generatePlan(userContent);
+
+    if (this.guardEnabled) {
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(new Error('AI plan generation timed out.'));
+        }, 60000); // 60-second timeout
+
+        promise.then(result => {
+          clearTimeout(timeout);
+          resolve(result);
+        }).catch(error => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+      });
+    }
+
+    return promise;
+  }
+
+  async _generatePlan(userContent) {
     const started = Date.now();
     try {
       const response = await this.client.chat.completions.create({
@@ -139,14 +182,12 @@ class OpenAIClient {
       const durationMs = Date.now() - started;
       const raw = response.choices?.[0]?.message?.content || '';
       
-      // Log the complete raw response to the output channel
       this._log('generatePlan.rawResponse', { 
         durationMs, 
         rawLength: raw.length,
-        fullRawResponse: raw  // Log the complete raw response
+        fullRawResponse: raw
       });
       
-      // Also log the full raw response as a separate detailed entry for easier reading
       this._log('generatePlan.fullRawContent', raw);
       
       const parsed = await this.parseJsonFromText(raw);
@@ -165,6 +206,60 @@ class OpenAIClient {
     } catch (error) {
       this._log('generatePlan.error', { durationMs: Date.now() - started, error: String(error?.message || error) });
       throw error;
+    }
+  }
+
+  /**
+   * Generate proactive code insights from code-only context.
+   * Returns a normalized payload with { title, summary, insights: [{id,severity,message,hint,file,line,range,codeSample}], __raw }
+   */
+  async generateProactiveInsights(proactiveContext) {
+    const PROACTIVE_SYSTEM_PROMPT = `You are reAlize, an AI that proactively reviews code in VS Code.
+Respond only with JSON matching this schema:
+{
+  "title": string,
+  "summary": string,
+  "insights": [
+    {
+      "id": string,
+      "severity": "info" | "warning" | "error",
+      "message": string,
+      "hint"?: string,
+      "file"?: string,
+      "line"?: number,
+      "range"?: { "startLine": number, "startColumn": number, "endLine": number, "endColumn": number },
+      "codeSample"?: string
+    }
+  ]
+}
+Focus on likely user intent and preemptive mistakes. Examples: off-by-one in loops, null checks, misuse of APIs, inefficient patterns. Keep it concise and high signal.`;
+
+    const started = Date.now();
+    this._log('proactive.start', { openEditors: proactiveContext?.openEditors?.length || 0 });
+    try {
+      const response = await this.client.chat.completions.create({
+        model: 'gpt-4o-mini',
+        temperature: 0.1,
+        messages: [
+          { role: 'system', content: PROACTIVE_SYSTEM_PROMPT },
+          { role: 'user', content: JSON.stringify(proactiveContext, null, 2) }
+        ]
+      });
+      const raw = response.choices?.[0]?.message?.content || '';
+      this._log('proactive.rawResponse', { durationMs: Date.now() - started, rawLength: raw.length, fullRawResponse: raw });
+      const parsed = await this.parseJsonFromText(raw);
+      if (!parsed) throw new Error('AI did not return valid proactive insights JSON');
+      const normalized = normalizeProactive(parsed);
+      try { normalized.__raw = raw; } catch {}
+      return normalized;
+    } catch (error) {
+      this._log('proactive.error', { durationMs: Date.now() - started, error: String(error?.message || error) });
+      // Fallback: minimal insight
+      return {
+        title: 'Proactive Review',
+        summary: 'Automatic insight generation failed. No actionable items produced.',
+        insights: []
+      };
     }
   }
 }
@@ -348,3 +443,30 @@ function isFiniteNumber(value) {
 }
 
 module.exports = { OpenAIClient };
+
+function normalizeProactive(data) {
+  const title = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : 'Proactive Review';
+  const summary = typeof data?.summary === 'string' ? data.summary.trim() : '';
+  const items = Array.isArray(data?.insights) ? data.insights : [];
+  const insights = [];
+  let idx = 1;
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    insights.push({
+      id: typeof item.id === 'string' && item.id ? item.id : `insight-${idx++}`,
+      severity: ['info','warning','error'].includes(item.severity) ? item.severity : 'warning',
+      message: String(item.message || '').trim(),
+      hint: typeof item.hint === 'string' ? item.hint : undefined,
+      file: typeof item.file === 'string' ? item.file : undefined,
+      line: Number.isFinite(item.line) ? item.line : undefined,
+      range: item.range && typeof item.range === 'object' ? {
+        startLine: Number.isFinite(item.range.startLine) ? item.range.startLine : undefined,
+        startColumn: Number.isFinite(item.range.startColumn) ? item.range.startColumn : undefined,
+        endLine: Number.isFinite(item.range.endLine) ? item.range.endLine : undefined,
+        endColumn: Number.isFinite(item.range.endColumn) ? item.range.endColumn : undefined
+      } : undefined,
+      codeSample: typeof item.codeSample === 'string' ? item.codeSample : undefined
+    });
+  }
+  return { title, summary, insights };
+}

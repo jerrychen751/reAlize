@@ -23,6 +23,38 @@ let isWebviewReady = false;
 let pendingWebviewMessages = [];
 /** @type {Map<string, string>} */
 let baseSnapshots = new Map();
+/** Digest of last insights payload to suppress duplicates */
+let lastProactiveDigest = '';
+let lastProactiveDigestAt = 0;
+/** Store last few insights for better deduplication */
+let lastProactiveInsights = [];
+/** @type {NodeJS.Timeout | undefined} */
+let proactiveTimer;
+/** @type {vscode.Disposable | undefined} */
+let proactiveEditDisposable;
+/** Ensure we only hint about missing API key once per session */
+let postedApiKeyNotice = false;
+/** Track consecutive API failures to prevent infinite loops */
+let consecutiveApiFailures = 0;
+/** Flag to pause proactive checks during manual plan generation */
+let isManualPlanGenerating = false;
+/** Track active proactive engine instance to avoid double-start */
+let proactiveEngineId = 0;
+/** Last time we invoked OpenAI for proactive mode (ms) */
+let lastProactiveOpenAiAt = 0;
+// Note: isProactiveRunning reserved for future UI indicators
+
+/** Fibonacci-based backoff system for proactive insights and empty-issue plans */
+let issueSimilarityTracker = {
+    currentBackoffLevel: 0,
+    lastSimilarIssueTime: 0,
+    consecutiveSimilarIssues: 0,
+    fibonacciSequence: [1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610], // 15 levels
+    maxBackoffLevel: 10, // Will be updated from config
+    baseIntervalMs: 15000, // Will be updated from config
+    resetThresholdMs: 300000, // Will be updated from config
+    similarityThreshold: 0.7 // Will be updated from config
+};
 
 
 function postWebviewEvent(target, type, payload) {
@@ -128,6 +160,267 @@ function getGlobalFilterConfig() {
     } catch {
         return { enabled: true, denyList: ['process', 'Buffer', 'require', 'module', 'exports', 'global', 'globalThis'] };
     }
+}
+
+/**
+ * Calculate similarity score between two insight arrays
+ * Returns a score between 0 (completely different) and 1 (identical)
+ */
+function calculateInsightSimilarity(insights1, insights2) {
+    if (!Array.isArray(insights1) || !Array.isArray(insights2)) return 0;
+    if (insights1.length === 0 && insights2.length === 0) return 1;
+    if (insights1.length === 0 || insights2.length === 0) return 0;
+    
+    let totalSimilarity = 0;
+    let comparisons = 0;
+    
+    for (const insight1 of insights1) {
+        for (const insight2 of insights2) {
+            if (typeof insight1 === 'object' && typeof insight2 === 'object') {
+                // Compare key fields for similarity
+                const message1 = String(insight1.message || '').toLowerCase();
+                const message2 = String(insight2.message || '').toLowerCase();
+                const severity1 = String(insight1.severity || '');
+                const severity2 = String(insight2.severity || '');
+                const file1 = String(insight1.file || '');
+                const file2 = String(insight2.file || '');
+                
+                let similarity = 0;
+                
+                // Message similarity (weighted most heavily)
+                if (message1 && message2) {
+                    const words1 = message1.split(/\s+/);
+                    const words2 = message2.split(/\s+/);
+                    const commonWords = words1.filter(word => words2.includes(word));
+                    similarity += (commonWords.length / Math.max(words1.length, words2.length)) * 0.6;
+                }
+                
+                // Severity match
+                if (severity1 === severity2) similarity += 0.2;
+                
+                // File match
+                if (file1 === file2 && file1) similarity += 0.2;
+                
+                totalSimilarity += similarity;
+                comparisons++;
+            }
+        }
+    }
+    
+    return comparisons > 0 ? totalSimilarity / comparisons : 0;
+}
+
+/**
+ * Compute a stable digest for a set of insights to suppress duplicates.
+ * We normalize by sorting and keeping key fields only.
+ */
+function computeInsightsDigest(insights) {
+    try {
+        if (!Array.isArray(insights)) return '';
+        const norm = insights
+            .map(it => ({
+                s: String(it.severity || ''),
+                m: String(it.message || '').toLowerCase().slice(0, 140),
+                f: String(it.file || ''),
+                l: Number.isFinite(it.line) ? it.line : 0
+            }))
+            .sort((a, b) => (a.f.localeCompare(b.f) || a.l - b.l || a.m.localeCompare(b.m)));
+        return JSON.stringify(norm);
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * Update backoff level based on similarity detection
+ */
+function updateBackoffLevel(isSimilar) {
+    const now = Date.now();
+    const timeSinceLastSimilar = now - issueSimilarityTracker.lastSimilarIssueTime;
+    
+    if (isSimilar) {
+        issueSimilarityTracker.consecutiveSimilarIssues++;
+        issueSimilarityTracker.lastSimilarIssueTime = now;
+        
+        // Increase backoff level using Fibonacci sequence
+        if (issueSimilarityTracker.currentBackoffLevel < issueSimilarityTracker.maxBackoffLevel) {
+            issueSimilarityTracker.currentBackoffLevel++;
+        }
+        
+        logDebug('backoff.similarIssue', {
+            consecutiveSimilar: issueSimilarityTracker.consecutiveSimilarIssues,
+            backoffLevel: issueSimilarityTracker.currentBackoffLevel,
+            nextIntervalMs: getCurrentBackoffInterval()
+        });
+    } else {
+        // Reset backoff if enough time has passed without similar issues
+        if (timeSinceLastSimilar > issueSimilarityTracker.resetThresholdMs) {
+            issueSimilarityTracker.currentBackoffLevel = 0;
+            issueSimilarityTracker.consecutiveSimilarIssues = 0;
+            logDebug('backoff.reset', { timeSinceLastSimilar });
+        }
+    }
+}
+
+/**
+ * Get current backoff interval in milliseconds
+ */
+function getCurrentBackoffInterval() {
+    const fibonacciMultiplier = issueSimilarityTracker.fibonacciSequence[issueSimilarityTracker.currentBackoffLevel] || 1;
+    return issueSimilarityTracker.baseIntervalMs * fibonacciMultiplier;
+}
+
+/**
+ * Reset backoff system (called when proactive mode is restarted)
+ */
+function resetBackoffSystem() {
+    issueSimilarityTracker.currentBackoffLevel = 0;
+    issueSimilarityTracker.consecutiveSimilarIssues = 0;
+    issueSimilarityTracker.lastSimilarIssueTime = 0;
+    logDebug('backoff.resetSystem');
+}
+
+/**
+ * Schedule next proactive check with current backoff interval
+ */
+function scheduleNextProactiveCheck(ctx, panel, debugSvc) {
+    const myEngineId = proactiveEngineId;
+    if (proactiveTimer) {
+        clearTimeout(proactiveTimer);
+        proactiveTimer = undefined;
+    }
+    
+    const nextInterval = getCurrentBackoffInterval();
+    logDebug('backoff.scheduleNext', { 
+        intervalMs: nextInterval, 
+        backoffLevel: issueSimilarityTracker.currentBackoffLevel 
+    });
+    
+    proactiveTimer = setTimeout(() => {
+        if (myEngineId !== proactiveEngineId) {
+            logDebug('backoff.staleTimerIgnored', { myEngineId, proactiveEngineId });
+            return;
+        }
+        // Run the tick function and then schedule the next one
+        const tick = async () => {
+            try {
+                if (!panel) return;
+                if (myEngineId !== proactiveEngineId) return;
+                
+                // Guard against too many consecutive failures
+                if (consecutiveApiFailures >= 5) {
+                    logInfo('Proactive checks disabled due to consecutive API failures');
+                    return;
+                }
+                // Pause during manual plan generation
+                if (isManualPlanGenerating) {
+                    logDebug('proactive.pausedForManualPlan');
+                    scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                    return;
+                }
+                
+                const proactiveContext = await debugSvc.buildProactiveContext();
+                if (!proactiveContext || !Array.isArray(proactiveContext.openEditors) || proactiveContext.openEditors.length === 0) {
+                    return; // nothing to analyze
+                }
+                
+                // Fetch API key without prompting to avoid interrupting the user
+                const key = await ctx.secrets.get('openaiApiKey');
+                if (!key) {
+                    scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                    return;
+                }
+
+                const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                const result = await client.generateProactiveInsights(proactiveContext);
+                
+                // Reset failure counter on successful API call
+                consecutiveApiFailures = 0;
+                
+                // Enhanced similarity detection with Fibonacci backoff
+                if (Array.isArray(result.insights) && result.insights.length > 0) {
+                    // Strong digest-based deduplication (30s window)
+                    const digest = computeInsightsDigest(result.insights);
+                    const now = Date.now();
+                    if (digest && digest === lastProactiveDigest && (now - lastProactiveDigestAt) < 30000) {
+                        logDebug('proactive.skippedDigestDuplicate', { windowMs: now - lastProactiveDigestAt });
+                        scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                        return;
+                    }
+                    let isSimilar = false;
+                    let maxSimilarity = 0;
+                    
+                    // Check similarity against recent insights
+                    for (const prev of lastProactiveInsights) {
+                        if (Array.isArray(prev.insights)) {
+                            const similarity = calculateInsightSimilarity(prev.insights, result.insights);
+                            maxSimilarity = Math.max(maxSimilarity, similarity);
+                            if (similarity > issueSimilarityTracker.similarityThreshold) {
+                                isSimilar = true;
+                                break;
+                            }
+                        }
+                    }
+                    
+                    // Update backoff level based on similarity
+                    updateBackoffLevel(isSimilar);
+                    
+                    if (isSimilar) {
+                        logDebug('proactive.similarDetected', { 
+                            insightsCount: result.insights.length, 
+                            maxSimilarity: Math.round(maxSimilarity * 100) + '%',
+                            backoffLevel: issueSimilarityTracker.currentBackoffLevel,
+                            nextIntervalMs: getCurrentBackoffInterval()
+                        });
+                        
+                        // Schedule next check with backoff interval
+                        scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                        return; // Skip similar insights
+                    }
+                    
+                    // Store this insight set for future comparison (keep last 3)
+                    lastProactiveInsights.push({
+                        insights: result.insights,
+                        timestamp: Date.now()
+                    });
+                    if (lastProactiveInsights.length > 3) {
+                        lastProactiveInsights = lastProactiveInsights.slice(-3);
+                    }
+                    
+                    lastProactiveDigest = digest;
+                    lastProactiveDigestAt = Date.now();
+                    postWebviewEvent(panel, 'proactiveInsights', {
+                        title: result.title,
+                        summary: result.summary,
+                        insights: result.insights,
+                        timestamp: proactiveContext.timestamp,
+                        backoffInfo: {
+                            level: issueSimilarityTracker.currentBackoffLevel,
+                            nextIntervalMs: getCurrentBackoffInterval(),
+                            consecutiveSimilar: issueSimilarityTracker.consecutiveSimilarIssues
+                        }
+                    });
+                    
+                    // Reset backoff on new/different insights
+                    if (issueSimilarityTracker.currentBackoffLevel > 0) {
+                        logDebug('backoff.resetOnNewInsights', { 
+                            previousLevel: issueSimilarityTracker.currentBackoffLevel 
+                        });
+                        issueSimilarityTracker.currentBackoffLevel = 0;
+                        issueSimilarityTracker.consecutiveSimilarIssues = 0;
+                    }
+                } else {
+                    // Treat empty insights as similar (no actionable change)
+                    updateBackoffLevel(true);
+                }
+            } catch (err) {
+                consecutiveApiFailures++;
+                logInfo(`proactive.tick error (${consecutiveApiFailures}/5): ${String(err)}`);
+            }
+        };
+        
+        void tick();
+    }, nextInterval);
 }
 
 function shouldHideGlobal(name) {
@@ -389,7 +682,7 @@ function activate(context) {
                 dark: vscode.Uri.file(path.join(context.extensionPath, 'media', 'reAlize-dark.svg'))
             };
         } catch {}
-    panel.onDidDispose(() => { currentPanel = undefined; isWebviewReady = false; pendingWebviewMessages = []; }, null, context.subscriptions);
+    panel.onDidDispose(() => { currentPanel = undefined; isWebviewReady = false; pendingWebviewMessages = []; try { if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = undefined; } if (proactiveEditDisposable) { proactiveEditDisposable.dispose(); proactiveEditDisposable = undefined; } } catch {} }, null, context.subscriptions);
 
         const messageHandler = new MessageHandler({
             debugService,
@@ -416,7 +709,21 @@ function activate(context) {
                 }
 
                 const isReadyMessage = message.request === 'ready';
-                const handled = await messageHandler.handle(message, panel, context, { current: consoleBuffer });
+                // If a manual plan is requested, pause proactive checks and notify the user
+                const isStartPlan = message.request === 'startPlan';
+                if (isStartPlan) {
+                    try { isManualPlanGenerating = true; logDebug('manualPlan.begin'); } catch {}
+                    try { vscode.window.showInformationMessage('reAlize: Sending plan request to OpenAI…'); } catch {}
+                }
+
+                let handled;
+                try {
+                    handled = await messageHandler.handle(message, panel, context, { current: consoleBuffer });
+                } finally {
+                    if (isStartPlan) {
+                        try { isManualPlanGenerating = false; logDebug('manualPlan.end'); } catch {}
+                    }
+                }
                 if (isReadyMessage) {
                     isWebviewReady = true;
                     flushPendingWebviewMessages();
@@ -473,6 +780,11 @@ function activate(context) {
                             return;
                         }
                         logDebug('startPlan.received', { requestId, promptLength: promptText.length });
+                        
+                        // Pause proactive checks during manual plan generation
+                        isManualPlanGenerating = true;
+                        logDebug('startPlan.pausedProactive', { requestId });
+                        
                         try {
                             const session = vscode.debug.activeDebugSession;
                             logDebug('startPlan.sessionState', { requestId, hasSession: !!session });
@@ -592,6 +904,24 @@ function activate(context) {
                         pushBreakpoints();
                         pushConsole();
                         await gatherAndSendDebugInfo();
+                        // Send current proactive state
+                        const cfg = vscode.workspace.getConfiguration('reAlize');
+                        const enabled = cfg.get('proactiveChecks.enabled', false);
+                        postWebviewEvent(panel, 'proactiveState', { enabled });
+                        return;
+                    }
+                    case 'getProactiveState': {
+                        const cfg = vscode.workspace.getConfiguration('reAlize');
+                        const enabled = cfg.get('proactiveChecks.enabled', false);
+                        postWebviewEvent(panel, 'proactiveState', { enabled });
+                        return;
+                    }
+                    case 'toggleProactive': {
+                        const enabled = !!message.enabled;
+                        const cfg = vscode.workspace.getConfiguration('reAlize');
+                        await cfg.update('proactiveChecks.enabled', enabled, vscode.ConfigurationTarget.Global);
+                        // Restart proactive checks with new setting
+                        startProactiveChecks(context, panel, debugService);
                         return;
                     }
                     default:
@@ -620,6 +950,9 @@ function activate(context) {
                 logInfo(`Initial debug info sync failed: ${String(err?.message || err)}`);
             }
         })();
+
+        // Start proactive checks when panel is open
+        try { startProactiveChecks(context, panel, debugService); } catch (err) { logInfo(`proactive.start error: ${String(err)}`); }
 
         context.subscriptions.push(vscode.debug.onDidStartDebugSession(session => {
             logDebug('debugSession.started', { type: session.type, name: session.name });
@@ -717,6 +1050,16 @@ function activate(context) {
         }
     }));
 
+    // Restart proactive checks if settings change
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
+        try {
+            if (!currentPanel) return;
+            if (e.affectsConfiguration('reAlize.proactiveChecks.enabled') || e.affectsConfiguration('reAlize.proactiveChecks.intervalMs')) {
+                startProactiveChecks(context, currentPanel, debugService);
+            }
+        } catch (err) { logInfo(`proactive.configChange error: ${String(err)}`); }
+    }));
+
     const gatherAndSendDebugInfo = async () => {
         if (!currentPanel) {
             logDebug('gatherAndSendDebugInfo.skippedNoPanel');
@@ -796,9 +1139,206 @@ function activate(context) {
 
     context.subscriptions.push(vscode.commands.registerCommand('reAlize.gatherDebugInfo', commandGatherDebugInfo));
 
+    // Command: Reset proactive backoff system
+    context.subscriptions.push(vscode.commands.registerCommand('reAlize.resetProactiveBackoff', async () => {
+        try {
+            resetBackoffSystem();
+            vscode.window.showInformationMessage('Proactive backoff system reset. Next check will use base interval.');
+            logDebug('resetProactiveBackoff.manual');
+        } catch (error) {
+            vscode.window.showErrorMessage(`Failed to reset backoff system: ${String(error?.message || error)}`);
+        }
+    }));
+
     context.subscriptions.push(vscode.debug.onDidChangeBreakpoints(() => {
         try { if (currentPanel) { /* reserved for future UI updates */ } } catch {}
     }));
+
+    /**
+     * Start or restart proactive background checks.
+     */
+    function startProactiveChecks(ctx, panel, debugSvc) {
+        try {
+            const cfg = vscode.workspace.getConfiguration('reAlize');
+            const enabled = cfg.get('proactiveChecks.enabled', true);
+            const intervalMs = Math.max(5000, Math.min(600000, Number(cfg.get('proactiveChecks.intervalMs', 15000)) || 15000));
+            // Cancel any existing engine and timers
+            proactiveEngineId++;
+            if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = undefined; }
+            if (proactiveEditDisposable) { try { proactiveEditDisposable.dispose(); } catch {} proactiveEditDisposable = undefined; }
+            if (!enabled) {
+                logDebug('proactive.disabled');
+                return;
+            }
+            logDebug('proactive.enabled', { intervalMs });
+            lastProactiveOpenAiAt = 0;
+            try {
+                // Reset Fibonacci backoff when the user edits any text document
+                proactiveEditDisposable = vscode.workspace.onDidChangeTextDocument(() => {
+                    try { resetBackoffSystem(); } catch {}
+                });
+                context.subscriptions.push(proactiveEditDisposable);
+            } catch {}
+            // Reset failure counter when restarting
+            consecutiveApiFailures = 0;
+            // Load backoff configuration
+            const similarityThreshold = Math.max(0.1, Math.min(1.0, Number(cfg.get('proactiveChecks.similarityThreshold', 0.7)) || 0.7));
+            const maxBackoffLevel = Math.max(1, Math.min(15, Number(cfg.get('proactiveChecks.maxBackoffLevel', 10)) || 10));
+            const resetThresholdMs = Math.max(60000, Math.min(3600000, Number(cfg.get('proactiveChecks.resetThresholdMs', 300000)) || 300000));
+            
+            // Update tracker with configuration
+            issueSimilarityTracker.similarityThreshold = similarityThreshold;
+            issueSimilarityTracker.maxBackoffLevel = maxBackoffLevel;
+            issueSimilarityTracker.resetThresholdMs = resetThresholdMs;
+            issueSimilarityTracker.baseIntervalMs = intervalMs;
+            
+            // Reset backoff system when restarting proactive mode
+            resetBackoffSystem();
+            
+            logDebug('proactive.config', {
+                intervalMs,
+                similarityThreshold,
+                maxBackoffLevel,
+                resetThresholdMs
+            });
+
+            const myEngineId = proactiveEngineId;
+            const tick = async () => {
+                try {
+                    if (!panel) return;
+                    if (myEngineId !== proactiveEngineId) return; // stale engine
+                    
+                    // Pause proactive checks during manual plan generation
+                    if (isManualPlanGenerating) {
+                        logDebug('proactive.pausedForManualPlan');
+                        return;
+                    }
+                    
+                    // Guard against too many consecutive failures
+                    if (consecutiveApiFailures >= 5) {
+                        logInfo('Proactive checks disabled due to consecutive API failures');
+                        if (proactiveTimer) {
+                            clearTimeout(proactiveTimer);
+                            proactiveTimer = undefined;
+                        }
+                        return;
+                    }
+                    
+                    const proactiveContext = await debugSvc.buildProactiveContext();
+                    if (!proactiveContext || !Array.isArray(proactiveContext.openEditors) || proactiveContext.openEditors.length === 0) {
+                        return; // nothing to analyze
+                    }
+                    // Fetch API key without prompting to avoid interrupting the user
+                    const key = await ctx.secrets.get('openaiApiKey');
+                    if (!key) {
+                        if (!postedApiKeyNotice) {
+                            postWebviewEvent(panel, 'proactiveInsights', {
+                                title: 'Proactive checks paused',
+                                summary: 'Set your OpenAI API key to enable proactive suggestions.',
+                                insights: [
+                                    { id: 'api-key-missing', severity: 'info', message: 'OpenAI API key is not set. Use "reAlize: Update OpenAI API Key".', hint: 'Run the command from the Command Palette to enable proactive insights.' }
+                                ]
+                            });
+                            postedApiKeyNotice = true;
+                        }
+                        return;
+                    }
+
+                    const now = Date.now();
+                    if (now - lastProactiveOpenAiAt < 30000) {
+                        logDebug('proactive.cooldownActive', { remainingMs: 30000 - (now - lastProactiveOpenAiAt) });
+                        scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                        return;
+                    }
+                    const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                    try { vscode.window.showInformationMessage('reAlize Proactive Mode: Sending background request to OpenAI…'); } catch {}
+                    lastProactiveOpenAiAt = now;
+                    const result = await client.generateProactiveInsights(proactiveContext);
+                    
+                    // Reset failure counter on successful API call
+                    consecutiveApiFailures = 0;
+                    
+                    // Enhanced similarity detection with Fibonacci backoff
+                    if (Array.isArray(result.insights) && result.insights.length > 0) {
+                        let isSimilar = false;
+                        let maxSimilarity = 0;
+                        
+                        // Check similarity against recent insights
+                        for (const prev of lastProactiveInsights) {
+                            if (Array.isArray(prev.insights)) {
+                                const similarity = calculateInsightSimilarity(prev.insights, result.insights);
+                                maxSimilarity = Math.max(maxSimilarity, similarity);
+                                if (similarity > issueSimilarityTracker.similarityThreshold) {
+                                    isSimilar = true;
+                                    break;
+                                }
+                            }
+                        }
+                        
+                        // Update backoff level based on similarity
+                        updateBackoffLevel(isSimilar);
+                        
+                        if (isSimilar) {
+                            logDebug('proactive.similarDetected', { 
+                                insightsCount: result.insights.length, 
+                                maxSimilarity: Math.round(maxSimilarity * 100) + '%',
+                                backoffLevel: issueSimilarityTracker.currentBackoffLevel,
+                                nextIntervalMs: getCurrentBackoffInterval()
+                            });
+                            
+                            // Schedule next check with backoff interval
+                            scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                            return; // Skip similar insights
+                        }
+                        
+                        // Store this insight set for future comparison (keep last 3)
+                        lastProactiveInsights.push({
+                            insights: result.insights,
+                            timestamp: Date.now()
+                        });
+                        if (lastProactiveInsights.length > 3) {
+                            lastProactiveInsights = lastProactiveInsights.slice(-3);
+                        }
+                        
+                        postWebviewEvent(panel, 'proactiveInsights', {
+                            title: result.title,
+                            summary: result.summary,
+                            insights: result.insights,
+                            timestamp: proactiveContext.timestamp,
+                            backoffInfo: {
+                                level: issueSimilarityTracker.currentBackoffLevel,
+                                nextIntervalMs: getCurrentBackoffInterval(),
+                                consecutiveSimilar: issueSimilarityTracker.consecutiveSimilarIssues
+                            }
+                        });
+                        
+                        // Reset backoff on new/different insights
+                        if (issueSimilarityTracker.currentBackoffLevel > 0) {
+                            logDebug('backoff.resetOnNewInsights', { 
+                                previousLevel: issueSimilarityTracker.currentBackoffLevel 
+                            });
+                            issueSimilarityTracker.currentBackoffLevel = 0;
+                            issueSimilarityTracker.consecutiveSimilarIssues = 0;
+                        }
+                    } else {
+                        // No insights returned: treat as "no issues" signal and increase Fibonacci backoff
+                        updateBackoffLevel(true);
+                    }
+                } catch (err) {
+                    consecutiveApiFailures++;
+                    logInfo(`proactive.tick error (${consecutiveApiFailures}/5): ${String(err)}`);
+                }
+            };
+
+            // Run immediately once and then use dynamic scheduling
+            // no-op: reserved for future UI indicators
+            void tick();
+            // Schedule next check with current backoff interval (starts at base interval)
+            scheduleNextProactiveCheck(ctx, panel, debugSvc);
+        } catch (error) {
+            logInfo(`startProactiveChecks error: ${String(error)}`);
+        }
+    }
 }
 
 function getWebviewContent(webview, extensionPath) {

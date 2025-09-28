@@ -685,7 +685,7 @@ window.addEventListener('message', event => {
             try {
                 const explanationText = extractExplanationFromMessage(message);
                 if (explanationText) {
-                    appendChatMessage('ai', explanationText);
+                    appendChatMessage('ai', createExplanationBubble(explanationText));
                 } else {
                     const title = message?.plan?.title || 'Plan';
                     const stepsCount = Array.isArray(message?.plan?.steps) ? message.plan.steps.length : 0;
@@ -715,6 +715,59 @@ window.addEventListener('message', event => {
             break;
         case 'contextSnapshot':
             updateContext(message.context);
+            break;
+        case 'breakpointPrompt':
+            try {
+                const isAuto = !!message.autoFollowEnabled;
+                const container = document.createElement('div');
+                container.className = 'chat-bubble breakpoint-bubble';
+                const header = document.createElement('div');
+                header.className = 'bp-header';
+                const icon = document.createElement('i');
+                icon.className = 'codicon codicon-debug-breakpoint';
+                const title = document.createElement('span');
+                title.textContent = 'Breakpoint hit';
+                header.appendChild(icon);
+                header.appendChild(title);
+                container.appendChild(header);
+
+                const desc = document.createElement('div');
+                desc.className = 'bp-desc';
+                desc.textContent = isAuto
+                    ? 'Captured runtime context. reAlize is preparing a follow-up plan.'
+                    : 'Captured runtime context. You can ask reAlize to propose the next steps.';
+                container.appendChild(desc);
+
+                const actions = document.createElement('div');
+                actions.className = 'bp-actions';
+                const askBtn = document.createElement('button');
+                askBtn.className = 'primary';
+                askBtn.textContent = isAuto ? 'Re-generate with this context' : 'Ask reAlize for a plan';
+                askBtn.addEventListener('click', () => {
+                    const prompt = chatInput?.value?.trim() || 'Follow-up after breakpoint hit';
+                    sendMessage({ request: 'followupPlan', prompt });
+                });
+                const continueBtn = document.createElement('button');
+                continueBtn.textContent = 'Continue';
+                continueBtn.addEventListener('click', () => CALL_CONTINUE());
+                const stepOverBtn = document.createElement('button');
+                stepOverBtn.textContent = 'Step Over';
+                stepOverBtn.addEventListener('click', () => CALL_STEP_OVER());
+                const stepIntoBtn = document.createElement('button');
+                stepIntoBtn.textContent = 'Step Into';
+                stepIntoBtn.addEventListener('click', () => CALL_STEP_INTO());
+                const stepOutBtn = document.createElement('button');
+                stepOutBtn.textContent = 'Step Out';
+                stepOutBtn.addEventListener('click', () => CALL_STEP_OUT());
+                actions.appendChild(askBtn);
+                actions.appendChild(continueBtn);
+                actions.appendChild(stepOverBtn);
+                actions.appendChild(stepIntoBtn);
+                actions.appendChild(stepOutBtn);
+                container.appendChild(actions);
+
+                appendChatMessage('ai', container);
+            } catch {}
             break;
         case 'timelineEvent':
             try { renderTimelineChip(message); } catch (e) { console.error('[reAlize:webview] timeline render error', e); }

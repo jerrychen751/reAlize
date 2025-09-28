@@ -249,7 +249,11 @@ function updateBackoffLevel(isSimilar) {
         issueSimilarityTracker.lastSimilarIssueTime = now;
         
         // Increase backoff level using Fibonacci sequence
-        if (issueSimilarityTracker.currentBackoffLevel < issueSimilarityTracker.maxBackoffLevel) {
+        const maxAllowedLevel = Math.min(
+            issueSimilarityTracker.maxBackoffLevel,
+            Math.max(0, issueSimilarityTracker.fibonacciSequence.length - 1)
+        );
+        if (issueSimilarityTracker.currentBackoffLevel < maxAllowedLevel) {
             issueSimilarityTracker.currentBackoffLevel++;
         }
         
@@ -272,7 +276,11 @@ function updateBackoffLevel(isSimilar) {
  * Get current backoff interval in milliseconds
  */
 function getCurrentBackoffInterval() {
-    const fibonacciMultiplier = issueSimilarityTracker.fibonacciSequence[issueSimilarityTracker.currentBackoffLevel] || 1;
+    const level = Math.min(
+        issueSimilarityTracker.currentBackoffLevel,
+        Math.max(0, issueSimilarityTracker.fibonacciSequence.length - 1)
+    );
+    const fibonacciMultiplier = issueSimilarityTracker.fibonacciSequence[level] || 1;
     return issueSimilarityTracker.baseIntervalMs * fibonacciMultiplier;
 }
 
@@ -376,8 +384,17 @@ function scheduleNextProactiveCheck(ctx, panel, debugSvc) {
                     scheduleNextProactiveCheck(ctx, panel, debugSvc);
                     return;
                 }
+                
+                // Enforce proactive cooldown (not applied to manual plan requests)
+                const now = Date.now();
+                if (now - lastProactiveOpenAiAt < 30000) {
+                    logDebug('proactive.cooldownActive', { remainingMs: 30000 - (now - lastProactiveOpenAiAt) });
+                    scheduleNextProactiveCheck(ctx, panel, debugSvc);
+                    return;
+                }
 
                 const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                lastProactiveOpenAiAt = now;
                 const result = await client.generateProactiveInsights(proactiveContext);
                 
                 // Reset failure counter on successful API call
@@ -577,9 +594,19 @@ async function executePlanStep(step) {
                 return { status: STEP_STATUS.success, detail: action.message || 'Noted.' };
             case 'command': {
                 if (!action.command) throw new Error('Missing VS Code command.');
-                await vscode.commands.executeCommand(action.command, ...(Array.isArray(action.arguments) ? action.arguments : []));
-                return { status: STEP_STATUS.success, detail: `Command ${action.command} executed.` };
+                const args = Array.isArray(action.arguments) ? action.arguments : [];
+                let resolvedCommand = action.command;
+                // Normalize common debug command alias: workbench.debug.* → workbench.action.debug.*
+                if (typeof resolvedCommand === 'string' && resolvedCommand.startsWith('workbench.debug.')) {
+                    resolvedCommand = 'workbench.action.debug.' + resolvedCommand.slice('workbench.debug.'.length);
+                }
+                await vscode.commands.executeCommand(resolvedCommand, ...args);
+                const display = resolvedCommand === action.command ? action.command : `${action.command} → ${resolvedCommand}`;
+                return { status: STEP_STATUS.success, detail: `Command ${display} executed.` };
             }
+            case 'start':
+                await vscode.commands.executeCommand('workbench.action.debug.start');
+                return { status: STEP_STATUS.success, detail: 'Start command issued.' };
             case 'setBreakpoint': {
                 const uri = await resolveFileUri(action.file);
                 if (!uri) throw new Error(`Unable to resolve file ${action.file}`);
@@ -676,6 +703,23 @@ async function executePlanStep(step) {
             case 'stop':
                 await vscode.commands.executeCommand('workbench.action.debug.stop');
                 return { status: STEP_STATUS.success, detail: 'Stop command issued.' };
+            case 'sequence': {
+                const subSteps = Array.isArray(action.steps) ? action.steps.filter(s => s && typeof s === 'object') : [];
+                if (subSteps.length === 0) {
+                    return { status: STEP_STATUS.failed, detail: 'Sequence has no steps.' };
+                }
+                let executed = 0;
+                for (let i = 0; i < subSteps.length; i++) {
+                    const sub = subSteps[i];
+                    const syntheticStep = { id: `${step.id}/${i + 1}`, action: sub };
+                    const res = await executePlanStep(syntheticStep);
+                    if (res.status !== STEP_STATUS.success) {
+                        return { status: STEP_STATUS.failed, detail: `Sequence failed at step ${i + 1}: ${res.detail || 'unknown error'}` };
+                    }
+                    executed++;
+                }
+                return { status: STEP_STATUS.success, detail: `Executed sequence with ${executed} sub-step(s).` };
+            }
             default:
                 throw new Error(`Unknown action type: ${action.type}`);
         }
@@ -1200,6 +1244,7 @@ function activate(context) {
                                     try {
                                         const cfg = vscode.workspace.getConfiguration('reAlize');
                                         const autoEnabled = cfg.get('debug.autoFollowBreakpoints.enabled', false);
+                                        const promptOnBp = cfg.get('debug.promptOnBreakpoint', true);
                                         if (autoEnabled && activePlan && !autoFollowInProgress) {
                                             const now = Date.now();
                                             const minInterval = Math.max(500, Math.min(60000, Number(cfg.get('debug.autoFollowBreakpoints.minIntervalMs', 2000)) || 2000));
@@ -1212,6 +1257,8 @@ function activate(context) {
                                                 activePlan.context = contextPayload;
                                                 postWebviewEvent(currentPanel, 'contextSnapshot', { context: contextPayload });
                                                 postWebviewEvent(currentPanel, 'timelineEvent', { kind: 'breakpoint-hit', when: new Date().toISOString(), details: { callStack: contextPayload.callStack?.slice(0,1) || [] } });
+                                                // Prompt webview with breakpoint context (even when auto-follow is enabled)
+                                                try { if (promptOnBp) { postWebviewEvent(currentPanel, 'breakpointPrompt', { context: contextPayload, autoFollowEnabled: true }); } } catch {}
                                                 // Mark latest setBreakpoint step as succeeded (represent hit)
                                                 try {
                                                     const top = Array.isArray(contextPayload.callStack) ? contextPayload.callStack[0] : undefined;
@@ -1242,6 +1289,16 @@ function activate(context) {
                                                 } catch (e) { logInfo(`autoFollow.ai error: ${String(e)}`); }
                                                 finally { autoFollowInProgress = false; }
                                             }
+                                        }
+                                        // If auto-follow is disabled, still prompt user with breakpoint context for manual follow-up
+                                        if (!autoEnabled && promptOnBp && currentPanel) {
+                                            try {
+                                                const session = vscode.debug.activeDebugSession;
+                                                const contextPayload = await debugService.buildDebugContext(session, activePlan?.prompt || 'Breakpoint hit', { consoleBuffer });
+                                                postWebviewEvent(currentPanel, 'contextSnapshot', { context: contextPayload });
+                                                postWebviewEvent(currentPanel, 'timelineEvent', { kind: 'breakpoint-hit', when: new Date().toISOString(), details: { callStack: contextPayload.callStack?.slice(0,1) || [] } });
+                                                postWebviewEvent(currentPanel, 'breakpointPrompt', { context: contextPayload, autoFollowEnabled: false });
+                                            } catch {}
                                         }
                                     } catch (err) { logInfo(`autoFollow error: ${String(err)}`); }
                                 } else if (event === 'continued' || event === 'terminated' || event === 'exited') {
@@ -1337,7 +1394,8 @@ function activate(context) {
             consecutiveApiFailures = 0;
             // Load backoff configuration
             const similarityThreshold = Math.max(0.1, Math.min(1.0, Number(cfg.get('proactiveChecks.similarityThreshold', 0.7)) || 0.7));
-            const maxBackoffLevel = Math.max(1, Math.min(15, Number(cfg.get('proactiveChecks.maxBackoffLevel', 10)) || 10));
+            const cfgMaxBackoffLevel = Math.max(1, Math.min(15, Number(cfg.get('proactiveChecks.maxBackoffLevel', 10)) || 10));
+            const maxBackoffLevel = Math.min(cfgMaxBackoffLevel, Math.max(1, issueSimilarityTracker.fibonacciSequence.length - 1));
             const resetThresholdMs = Math.max(60000, Math.min(3600000, Number(cfg.get('proactiveChecks.resetThresholdMs', 300000)) || 300000));
             
             // Update tracker with configuration

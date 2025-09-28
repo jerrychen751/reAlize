@@ -1,4 +1,5 @@
 const WEBVIEW_COMMAND_WHITELIST = new Set([
+    'workbench.action.debug.start',
     'workbench.action.debug.continue',
     'workbench.action.debug.stepOver',
     'workbench.action.debug.stepInto',

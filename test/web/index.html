@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Web Styling Bug Demo</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <h1>reAlize Web App Styling Bug</h1>
+      <p class="subtitle">Intended: only primary buttons should be blue.</p>
+    </header>
+
+    <main>
+      <section>
+        <button class="btn btn-primary" id="primary-action">Primary Action</button>
+        <button class="btn btn-secondary" id="secondary-action">Secondary Action</button>
+        <button class="btn" id="neutral-action">Neutral Action</button>
+      </section>
+
+      <section>
+        <label>
+          Name
+          <input type="text" placeholder="Your name" />
+        </label>
+        <label>
+          Email
+          <input type="email" placeholder="you@example.com" />
+        </label>
+      </section>
+    </main>
+
+    <script src="script.js"></script>
+  </body>
+  </html>
+

@@ -93,8 +93,13 @@
         ,
         "reAlize.debug.autoFollowBreakpoints.enabled": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Automatically build context and contact reAlize when a breakpoint is hit."
+        },
+        "reAlize.debug.promptOnBreakpoint": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a chat prompt with captured context when a breakpoint is hit. If auto-follow is enabled, reAlize starts analyzing immediately and the prompt indicates progress."
         },
         "reAlize.debug.autoFollowBreakpoints.minIntervalMs": {
           "type": "number",

@@ -40,6 +40,9 @@ class MessageHandler {
             case 'startPlan':
                 await this._startPlanFlow(message, panel, context, consoleBufferRef.current);
                 return true;
+            case 'followupPlan':
+                await this._followupPlan(message, panel, context, consoleBufferRef.current);
+                return true;
             case 'executeStep':
                 await this._executeStep(message, panel, consoleBufferRef.current);
                 return true;
@@ -136,6 +139,7 @@ class MessageHandler {
                 id: this.activePlan.id,
                 title: this.activePlan.title,
                 summary: this.activePlan.summary,
+                explanation: planResponse && typeof planResponse.explanation === 'string' ? planResponse.explanation : '',
                 steps: this.activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action }))
             },
             context: contextPayload,
@@ -175,6 +179,58 @@ class MessageHandler {
             this.activePlan.context = contextPayload;
         }
         this.postWebviewEvent(panel, 'contextSnapshot', { context: contextPayload });
+    }
+
+    async _followupPlan(message, panel, context, consoleBuffer) {
+        const session = vscode.debug.activeDebugSession;
+        const apiKey = await this.getOrAskForKey(context);
+        if (!apiKey) {
+            this.postWebviewEvent(panel, 'planError', { message: 'OpenAI API key is required.' });
+            return;
+        }
+        const promptText = typeof message.prompt === 'string' ? message.prompt.trim() : (this.activePlan?.prompt || 'Follow-up after breakpoint hit');
+        this.postWebviewEvent(panel, 'planLoading', { prompt: promptText });
+        const contextPayload = await this.debugService.buildDebugContext(session, promptText, { consoleBuffer });
+        const client = new this.OpenAIClient(apiKey, (event, data) => this.logDebug(`openai.${event}`, data));
+        let planResponse;
+        try {
+            planResponse = await client.generatePlan(contextPayload);
+        } catch (error) {
+            const errorMessage = String(error?.message || error);
+            this.logInfo(`Failed to generate follow-up plan: ${errorMessage}`);
+            planResponse = this._buildFallbackPlan(promptText, contextPayload, errorMessage);
+        }
+        const mappedSteps = Array.isArray(planResponse?.steps)
+            ? planResponse.steps.map((step, index) => {
+                const isStringStep = typeof step === 'string';
+                const id = (step && step.id) || `step-${index + 1}`;
+                const label = (step && (step.label || step.title || step.name || step.summary || step.description))
+                    || (isStringStep ? step : `Step ${index + 1}`);
+                const detail = (step && (step.detail || step.description || step.message)) || '';
+                const action = (step && step.action) || undefined;
+                return { id, label, status: this.STEP_STATUS.pending, detail, action };
+            })
+            : [];
+
+        this.activePlan = {
+            id: Date.now().toString(),
+            prompt: promptText,
+            context: contextPayload,
+            steps: mappedSteps,
+            summary: planResponse?.summary || '',
+            title: planResponse?.title || 'AI Debug Follow-up'
+        };
+        this.postWebviewEvent(panel, 'planReady', {
+            plan: {
+                id: this.activePlan.id,
+                title: this.activePlan.title,
+                summary: this.activePlan.summary,
+                explanation: planResponse && typeof planResponse.explanation === 'string' ? planResponse.explanation : '',
+                steps: this.activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action }))
+            },
+            context: contextPayload,
+            raw: planResponse && typeof planResponse.__raw === 'string' ? planResponse.__raw : undefined
+        });
     }
 
     async _ready(panel) {

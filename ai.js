@@ -12,7 +12,7 @@ Respond **only** with JSON that matches this schema:
       "label": string,
       "detail"?: string,
       "action": {
-        "type": "comment" | "command" | "setBreakpoint" | "removeBreakpoint" | "editFile" | "pause" | "continue" | "stepOver" | "stepInto" | "stepOut" | "restart" | "stop",
+        "type": "comment" | "command" | "setBreakpoint" | "removeBreakpoint" | "editFile" | "pause" | "continue" | "stepOver" | "stepInto" | "stepOut" | "restart" | "stop" | "start" | "sequence",
         "command"?: string,
         "arguments"?: any[],
         "file"?: string,
@@ -24,12 +24,14 @@ Respond **only** with JSON that matches this schema:
         "rationale"?: string,
         "preview"?: string,
         "proposedText"?: string,
-        "changes"?: { "range"?: { "startLine"?: number, "startColumn"?: number, "endLine"?: number, "endColumn"?: number }, "newText": string }[]
+        "changes"?: { "range"?: { "startLine"?: number, "startColumn"?: number, "endLine"?: number, "endColumn"?: number }, "newText": string }[],
+        "steps"?: { "type": string, [key: string]: any }[]
       }
     }
   ]
 }
 Use concise ids ("step-1" etc.). For comment actions, set "action": {"type":"comment","message":string}. Never include extra keys.
+When you need to start debugging, prefer the explicit action {"type":"start"} rather than emitting a VS Code command. If you must emit a command, only use valid commands like "workbench.action.debug.start". Do not use invalid IDs like "workbench.debug.start".
 For file edits, prefer providing full-file "proposedText" for the target file. Avoid relying on absolute line numbers when possible.
 
 Additional requirements for better UX in the assistant:
@@ -39,6 +41,12 @@ Additional requirements for better UX in the assistant:
   2) "Resolution Strategy": describe the overall approach to resolve the issue, calling out any trade-offs or assumptions.
 - Each step SHOULD include a concise "detail" that explains why the step is necessary and how it contributes to solving the problem.
 - Keep the narrative tight and practical; avoid generic filler.
+
+Sequencing and iterative debugging guidance:
+- Prefer proposing a single "sequence" action when a series of operations should be executed together (e.g., set multiple breakpoints → continue; or step-into → step-over x2 → evaluate result).
+- When proposing breakpoints, include a follow-up step to "continue" or "restart" as appropriate so execution reaches the breakpoint.
+- After a breakpoint is no longer useful, propose removing it with one or more "removeBreakpoint" actions.
+- If code changes are required, propose them as explicit "editFile" actions and then a follow-up debug control (continue/step/restart) to validate.
 `;
 
 class OpenAIClient {
@@ -392,6 +400,8 @@ function normaliseAction(action) {
     case 'command':
       if (typeof action.command !== 'string') return null;
       return { type: 'command', command: action.command, arguments: Array.isArray(action.arguments) ? action.arguments : [] };
+    case 'start':
+      return { type: 'start' };
     case 'setBreakpoint':
     case 'removeBreakpoint':
       return {
@@ -413,6 +423,14 @@ function normaliseAction(action) {
         proposedText: typeof action.proposedText === 'string' ? action.proposedText : undefined,
         changes: Array.isArray(action.changes) ? action.changes.map(mapChange).filter(Boolean) : []
       };
+    case 'sequence': {
+      const steps = Array.isArray(action.steps) ? action.steps.filter(s => s && typeof s === 'object') : [];
+      // Shallow-normalize known fields of nested steps; keep as-is so executor can process
+      return {
+        type: 'sequence',
+        steps
+      };
+    }
     case 'pause':
     case 'continue':
     case 'stepOver':

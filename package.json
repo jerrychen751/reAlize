@@ -90,6 +90,19 @@
           "maximum": 3600000,
           "description": "Time (ms) without similar issues before resetting backoff level to 0."
         }
+        ,
+        "reAlize.debug.autoFollowBreakpoints.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically build context and contact reAlize when a breakpoint is hit."
+        },
+        "reAlize.debug.autoFollowBreakpoints.minIntervalMs": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 500,
+          "maximum": 60000,
+          "description": "Minimum interval (ms) between auto follow-up sends on breakpoint hits."
+        }
       }
     },
     "commands": [

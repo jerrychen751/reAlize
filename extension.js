@@ -19,6 +19,10 @@ let consoleBuffer = [];
 let activePlan;
 /** @type {boolean} */
 let isWebviewReady = false;
+/** @type {number} */
+let lastAutoFollowAt = 0;
+/** @type {boolean} */
+let autoFollowInProgress = false;
 /** @type {{ webview: vscode.Webview, message: any, type: string }[]} */
 let pendingWebviewMessages = [];
 /** @type {Map<string, string>} */
@@ -952,6 +956,67 @@ function activate(context) {
                         postWebviewEvent(panel, 'proactiveState', { enabled });
                         return;
                     }
+                    case 'applyBreakpointsBatch': {
+                        try {
+                            const items = Array.isArray(message.items) ? message.items : [];
+                            const breakpoints = [];
+                            for (const it of items) {
+                                if (!it || typeof it !== 'object') continue;
+                                const uri = await resolveFileUri(it.file);
+                                if (!uri) continue;
+                                const line = Math.max(0, Number(it.line || 1) - 1);
+                                const col = Math.max(0, Number(it.column || 1) - 1);
+                                const bp = new vscode.SourceBreakpoint(
+                                    new vscode.Location(uri, new vscode.Position(line, col)),
+                                    it.enabled !== false,
+                                    it.condition,
+                                    it.hitCondition,
+                                    it.logMessage
+                                );
+                                breakpoints.push(bp);
+                            }
+                            if (breakpoints.length) vscode.debug.addBreakpoints(breakpoints);
+                            pushBreakpoints();
+                            postWebviewEvent(panel, 'batchApplyResult', { applied: breakpoints.length });
+                        } catch (e) {
+                            logInfo(`applyBreakpointsBatch error: ${String(e)}`);
+                            postWebviewEvent(panel, 'batchApplyResult', { applied: 0, error: String(e?.message || e) });
+                        }
+                        return;
+                    }
+					case 'removeBreakpointsBatch': {
+						try {
+							const items = Array.isArray(message.items) ? message.items : [];
+							const toRemove = [];
+							const uniq = new Set();
+							for (const it of items) {
+								if (!it || typeof it !== 'object') continue;
+								const uri = await resolveFileUri(it.file);
+								if (!uri) continue;
+								const hasLine = Number.isFinite(Number(it.line));
+								if (!hasLine) continue;
+								const line = Math.max(0, Number(it.line) - 1);
+								for (const bp of vscode.debug.breakpoints) {
+									if (bp instanceof vscode.SourceBreakpoint) {
+									const sameFile = bp.location && bp.location.uri && bp.location.uri.fsPath === uri.fsPath;
+										const sameLine = bp.location && bp.location.range && bp.location.range.start && bp.location.range.start.line === line;
+										if (sameFile && sameLine) {
+											if (!uniq.has(bp)) { uniq.add(bp); toRemove.push(bp); }
+										}
+									}
+								}
+							}
+							if (toRemove.length > 0) {
+								vscode.debug.removeBreakpoints(toRemove);
+							}
+							pushBreakpoints();
+							postWebviewEvent(panel, 'batchRemoveResult', { removed: toRemove.length });
+						} catch (e) {
+							logInfo(`removeBreakpointsBatch error: ${String(e)}`);
+							postWebviewEvent(panel, 'batchRemoveResult', { removed: 0, error: String(e?.message || e) });
+						}
+						return;
+					}
                     case 'getProactiveState': {
                         const cfg = vscode.workspace.getConfiguration('reAlize');
                         const enabled = cfg.get('proactiveChecks.enabled', false);
@@ -1126,12 +1191,59 @@ function activate(context) {
         vscode.debug.registerDebugAdapterTrackerFactory('*', {
             createDebugAdapterTracker() {
                 return {
-                    onDidSendMessage(message) {
+                    async onDidSendMessage(message) {
                         try {
                             if (message && message.type === 'event') {
                                 const event = message.event;
                                 if (event === 'stopped') {
                                     if (currentPanel) gatherAndSendDebugInfo();
+                                    try {
+                                        const cfg = vscode.workspace.getConfiguration('reAlize');
+                                        const autoEnabled = cfg.get('debug.autoFollowBreakpoints.enabled', false);
+                                        if (autoEnabled && activePlan && !autoFollowInProgress) {
+                                            const now = Date.now();
+                                            const minInterval = Math.max(500, Math.min(60000, Number(cfg.get('debug.autoFollowBreakpoints.minIntervalMs', 2000)) || 2000));
+                                            if (now - lastAutoFollowAt >= minInterval) {
+                                                autoFollowInProgress = true;
+                                                lastAutoFollowAt = now;
+                                                // Build fresh context and notify webview timeline
+                                                const session = vscode.debug.activeDebugSession;
+                                                const contextPayload = await debugService.buildDebugContext(session, activePlan.prompt, { consoleBuffer });
+                                                activePlan.context = contextPayload;
+                                                postWebviewEvent(currentPanel, 'contextSnapshot', { context: contextPayload });
+                                                postWebviewEvent(currentPanel, 'timelineEvent', { kind: 'breakpoint-hit', when: new Date().toISOString(), details: { callStack: contextPayload.callStack?.slice(0,1) || [] } });
+                                                // Mark latest setBreakpoint step as succeeded (represent hit)
+                                                try {
+                                                    const top = Array.isArray(contextPayload.callStack) ? contextPayload.callStack[0] : undefined;
+                                                    const locStr = top && top.source && top.source.path ? `${top.source.name || 'unknown'}:${top.line}` : '';
+                                                    const idx = activePlan.steps ? [...activePlan.steps].reverse().findIndex(s => s && s.action && s.action.type === 'setBreakpoint' && s.status !== STEP_STATUS.success) : -1;
+                                                    if (idx >= 0) {
+                                                        const realIdx = activePlan.steps.length - 1 - idx;
+                                                        const step = activePlan.steps[realIdx];
+                                                        step.status = STEP_STATUS.success;
+                                                        step.detail = `Breakpoint hit${locStr ? ' at ' + locStr : ''}.`;
+                                                        postWebviewEvent(currentPanel, 'planStepUpdate', { stepId: step.id, status: step.status, detail: step.detail });
+                                                    }
+                                                } catch (e) { logInfo(`autoFollow.stepMap error: ${String(e)}`); }
+                                                // Optionally ping AI for follow-up steps
+                                                try {
+                                                    const key = await getOrAskForKey(context);
+                                                    if (key) {
+                                                        const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                                                        const followUp = await client.generatePlan(contextPayload);
+                                                        if (followUp && followUp.steps) {
+                                                            // Replace or append steps; keep existing statuses for executed ones
+                                                            try {
+                                                                activePlan.steps = (followUp.steps || []).map((s, idx) => ({ id: s.id || `step-${idx+1}`, label: s.label || s.title || s.name || s.id || `Step ${idx+1}`, status: STEP_STATUS.pending, detail: s.detail || '', action: s.action }));
+                                                                postWebviewEvent(currentPanel, 'planReady', { plan: { id: activePlan.id, title: followUp.title || activePlan.title, summary: followUp.summary || activePlan.summary, explanation: followUp.explanation, steps: activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action })) }, context: contextPayload, raw: typeof followUp.__raw === 'string' ? followUp.__raw : undefined });
+                                                            } catch (e) { logInfo(`autoFollow.updatePlan error: ${String(e)}`); }
+                                                        }
+                                                    }
+                                                } catch (e) { logInfo(`autoFollow.ai error: ${String(e)}`); }
+                                                finally { autoFollowInProgress = false; }
+                                            }
+                                        }
+                                    } catch (err) { logInfo(`autoFollow error: ${String(err)}`); }
                                 } else if (event === 'continued' || event === 'terminated' || event === 'exited') {
                                     if (currentPanel) postWebviewEvent(currentPanel, 'updateDebugInfo', { callStack: [], variables: [] });
                                 } else if (event === 'output') {

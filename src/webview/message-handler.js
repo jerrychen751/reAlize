@@ -37,10 +37,6 @@ class MessageHandler {
             case 'console':
                 this._pushConsole(panel, consoleBufferRef.current);
                 return true;
-            case 'setBreakpoint':
-                await this._setBreakpointAtCursor();
-                this._pushBreakpoints(panel);
-                return true;
             case 'startPlan':
                 await this._startPlanFlow(message, panel, context, consoleBufferRef.current);
                 return true;
@@ -80,17 +76,6 @@ class MessageHandler {
         this.postWebviewEvent(panel, 'updateConsole', { lines });
     }
 
-    async _setBreakpointAtCursor() {
-        const editor = vscode.window.activeTextEditor;
-        if (!editor) {
-            vscode.window.showInformationMessage('No active editor to set a breakpoint.');
-            return;
-        }
-        const uri = editor.document.uri;
-        const line = editor.selection.active.line;
-        const bp = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line, 0)), true);
-        vscode.debug.addBreakpoints([bp]);
-    }
 
     async _startPlanFlow(message, panel, context, consoleBuffer) {
         const promptText = typeof message.prompt === 'string' ? message.prompt.trim() : '';
@@ -199,15 +184,14 @@ class MessageHandler {
         await this._pushDebugInfo(panel);
     }
 
-    _buildFallbackPlan(promptText, contextPayload, errorMessage) {
-        const reason = errorMessage || 'Unknown error';
-        const summary = `Automatic plan unavailable (${reason}). Showing a manual checklist instead.`;
+    _buildFallbackPlan() {
+        // Keep user-facing text clean and avoid exposing low-level error details
         const steps = [
             {
                 id: 'step-1',
                 label: 'Review captured debug context',
-                detail: 'Check the Context tab to understand the current call stack, scopes, breakpoints, and console output.',
-                action: { type: 'comment', message: 'Use the context data already gathered to orient yourself.' }
+                detail: 'Open the Context tab to view the current call stack, scopes, breakpoints, and console output.',
+                action: { type: 'comment', message: 'Use the captured context to orient yourself.' }
             },
             {
                 id: 'step-2',
@@ -218,13 +202,13 @@ class MessageHandler {
             {
                 id: 'step-3',
                 label: 'Capture notes manually',
-                detail: 'Document observations and any hypotheses in your own words while analyzing the issue.',
-                action: { type: 'comment', message: `Plan generation failed: ${reason}` }
+                detail: 'Document observations and any hypotheses while analyzing the issue.',
+                action: { type: 'comment', message: 'Record insights and questions to guide next steps.' }
             }
         ];
         return {
             title: 'Manual Debug Checklist',
-            summary,
+            summary: 'Automatic plan not available. Use this quick checklist to proceed.',
             steps
         };
     }

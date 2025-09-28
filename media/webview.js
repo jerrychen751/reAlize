@@ -32,6 +32,8 @@ function getPlanContainer() {
     return container;
 }
 
+// no-op placeholders to avoid unused warnings removed
+
 function cancelCurrentPlanRender() {
     suppressPlanRender = true;
     try { setPlanStatus(''); } catch {}
@@ -304,8 +306,69 @@ function renderPlan(plan) {
         empty.textContent = 'No plan generated yet.';
         stepsList.appendChild(empty);
     } else {
-        for (const step of plan.steps) {
-            stepsList.appendChild(renderStep(step));
+        // Consolidate contiguous chains of set/remove breakpoint steps into single cards
+        const groups = [];
+        let i = 0;
+        while (i < plan.steps.length) {
+            const step = plan.steps[i];
+            const t = step?.action?.type;
+            if (t === 'setBreakpoint' || t === 'removeBreakpoint') {
+                const groupType = t;
+                const group = [];
+                while (i < plan.steps.length && plan.steps[i]?.action?.type === groupType) {
+                    group.push(plan.steps[i]);
+                    i++;
+                }
+                groups.push({ kind: groupType, steps: group });
+            } else {
+                groups.push({ kind: 'other', steps: [step] });
+                i++;
+            }
+        }
+
+        for (const g of groups) {
+            if (g.kind === 'setBreakpoint' || g.kind === 'removeBreakpoint') {
+                const isSet = g.kind === 'setBreakpoint';
+                const li = document.createElement('li');
+                li.className = 'step-item';
+                const header = document.createElement('div');
+                header.className = 'step-header';
+                const title2 = document.createElement('div');
+                title2.className = 'step-title';
+                title2.textContent = isSet ? 'Apply all suggested breakpoints' : 'Remove all selected breakpoints';
+                const status2 = document.createElement('div');
+                status2.className = 'step-status pending';
+                status2.dataset.status = 'pending';
+                const icon2 = document.createElement('i');
+                icon2.className = 'codicon codicon-circle-outline';
+                status2.appendChild(icon2);
+                header.appendChild(title2);
+                header.appendChild(status2);
+                li.appendChild(header);
+
+                const actions = document.createElement('div');
+                actions.className = 'step-actions';
+                const execAll = document.createElement('button');
+                execAll.textContent = isSet ? 'Execute All' : 'Remove All';
+                execAll.addEventListener('click', () => {
+                    execAll.textContent = 'Executed';
+                    execAll.disabled = true;
+                    for (const s of g.steps) {
+                        sendMessage({ request: 'executeStep', stepId: s.id });
+                    }
+                    status2.dataset.status = 'success';
+                    status2.className = 'step-status success';
+                    icon2.className = 'codicon codicon-pass';
+                });
+                actions.appendChild(execAll);
+                li.appendChild(actions);
+                stepsList.appendChild(li);
+            } else {
+                // Render regular step(s)
+                for (const s of g.steps) {
+                    stepsList.appendChild(renderStep(s));
+                }
+            }
         }
     }
     bubble.appendChild(stepsList);
@@ -318,6 +381,26 @@ function renderPlan(plan) {
         // Fallback: if context panel not available, append to chat
         appendChatMessage('ai', bubble);
     }
+}
+
+// removed: renderBreakpointsPanel
+
+function renderTimelineChip(event) {
+    const { kind, when, details } = event || {};
+    const container = getPlanContainer();
+    if (!container) return;
+    const chip = document.createElement('div');
+    chip.className = 'timeline-chip';
+    const icon = document.createElement('i');
+    icon.className = kind === 'breakpoint-hit' ? 'codicon codicon-debug-breakpoint' : 'codicon codicon-clock';
+    const text = document.createElement('span');
+    const ts = when ? new Date(when).toLocaleTimeString() : '';
+    const frame = Array.isArray(details?.callStack) && details.callStack[0] ? details.callStack[0] : null;
+    const loc = frame && frame.source && frame.source.name ? `${frame.source.name}:${frame.line}` : '';
+    text.textContent = kind === 'breakpoint-hit' ? `Breakpoint hit ${loc ? 'at ' + loc : ''} (${ts})` : `${kind} (${ts})`;
+    chip.appendChild(icon);
+    chip.appendChild(text);
+    container.appendChild(chip);
 }
 
 function safeRenderPlan(plan) {
@@ -569,7 +652,7 @@ window.addEventListener('message', event => {
             updateCallStack(message.callStack);
             break;
         case 'updateBreakpoints':
-            console.log('[reAlize] Breakpoints:', message.breakpoints);
+            // No longer render a breakpoints list in the UI
             break;
         case 'updateConsole':
             console.log('[reAlize] Console output:', message.lines);
@@ -632,6 +715,12 @@ window.addEventListener('message', event => {
             break;
         case 'contextSnapshot':
             updateContext(message.context);
+            break;
+        case 'timelineEvent':
+            try { renderTimelineChip(message); } catch (e) { console.error('[reAlize:webview] timeline render error', e); }
+            break;
+        case 'batchApplyResult':
+            try { appendChatMessage('ai', `Applied ${message.applied||0} breakpoint(s).${message.error ? ' Error: ' + message.error : ''}`); } catch {}
             break;
         case 'proactiveInsights':
             try { renderProactiveInsights(message); } catch (e) { console.error('[reAlize:webview] proactive render error', e); }

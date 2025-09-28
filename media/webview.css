@@ -733,6 +733,25 @@ textarea {
     min-height: 0;
 }
 
+/* Breakpoints panel */
+#sidebar-container { margin-top: 12px; }
+.bp-section { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 6px; padding: 8px; }
+.bp-header { font-weight: 600; margin-bottom: 6px; opacity: 0.8; }
+.bp-subheader { margin-top: 8px; font-weight: 600; opacity: 0.8; }
+.bp-list { display: flex; flex-direction: column; gap: 4px; }
+.bp-empty { opacity: 0.6; font-style: italic; padding: 4px 0; }
+.bp-row { display: flex; align-items: center; gap: 6px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; opacity: 0.85; }
+.bp-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-suggested-form { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.bp-suggested-row { display: flex; align-items: center; gap: 8px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+.bp-actions { margin-top: 8px; display: flex; gap: 8px; }
+.bp-actions button { padding: 4px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.05); cursor: pointer; }
+.bp-actions button:hover { background: rgba(255,255,255,0.08); }
+
+/* Timeline chips */
+.timeline-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.04); margin: 6px 6px 0 0; font-size: 12px; }
+.timeline-chip .codicon { opacity: 0.8; }
+
 .scrollable {
     flex: 1;
     overflow: auto;

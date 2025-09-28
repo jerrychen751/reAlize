@@ -84,7 +84,7 @@ class OpenAIClient {
     this._log('chat.start', { promptLength: text?.length || 0 });
     const started = Date.now();
     const r = await this.client.chat.completions.create({
-      model: 'gpt-5',
+      model: 'gpt-4o',
       messages: [{ role: 'user', content: text }]
     });
     const durationMs = Date.now() - started;
@@ -180,7 +180,7 @@ class OpenAIClient {
     const started = Date.now();
     try {
       const response = await this.client.chat.completions.create({
-        model: 'gpt-5',
+        model: 'gpt-4o',
         temperature: 0.2,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
@@ -246,7 +246,7 @@ Focus on likely user intent and preemptive mistakes. Examples: off-by-one in loo
     this._log('proactive.start', { openEditors: proactiveContext?.openEditors?.length || 0 });
     try {
       const response = await this.client.chat.completions.create({
-        model: 'gpt-5',
+        model: 'gpt-4o',
         temperature: 0.1,
         messages: [
           { role: 'system', content: PROACTIVE_SYSTEM_PROMPT },

@@ -32,6 +32,8 @@ let lastProactiveInsights = [];
 let proactiveTimer;
 /** @type {vscode.Disposable | undefined} */
 let proactiveEditDisposable;
+/** Timestamp of last backoff reset to throttle frequent resets */
+let lastBackoffResetAt = 0;
 /** Ensure we only hint about missing API key once per session */
 let postedApiKeyNotice = false;
 /** Track consecutive API failures to prevent infinite loops */
@@ -278,6 +280,46 @@ function resetBackoffSystem() {
     issueSimilarityTracker.consecutiveSimilarIssues = 0;
     issueSimilarityTracker.lastSimilarIssueTime = 0;
     logDebug('backoff.resetSystem');
+}
+
+/**
+ * Decide whether a text document change should reset the proactive backoff.
+ * Filters out non-file schemes, generated/third-party folders, trivial whitespace-only edits,
+ * and throttles resets to at most once every 5 seconds.
+ * @param {import('vscode').TextDocumentChangeEvent} e
+ */
+function shouldResetBackoffForChange(e) {
+    try {
+        if (!e || !e.document) return false;
+        const doc = e.document;
+        if (doc.uri.scheme !== 'file') return false;
+        const fsPath = doc.uri.fsPath || '';
+        // Ignore common generated/third-party directories
+        const ignored = ['node_modules', '.git', 'dist', 'build', 'out', 'target', 'vendor', '.next', 'coverage', 'tmp'];
+        for (const p of ignored) {
+            if (fsPath.includes(`${path.sep}${p}${path.sep}`)) {
+                return false;
+            }
+        }
+        // Require substantive changes
+        if (!Array.isArray(e.contentChanges) || e.contentChanges.length === 0) return false;
+        let significant = false;
+        for (const change of e.contentChanges) {
+            const text = typeof change.text === 'string' ? change.text : '';
+            const hasNonWhitespace = /\S/.test(text);
+            const rangeLength = Number.isFinite(change.rangeLength) ? change.rangeLength : 0;
+            const hasRange = change.range && (rangeLength > 0 || (change.range.start && change.range.end && (change.range.start.line !== change.range.end.line || change.range.start.character !== change.range.end.character)));
+            if (hasNonWhitespace || hasRange) { significant = true; break; }
+        }
+        if (!significant) return false;
+        // Throttle resets
+        const now = Date.now();
+        if (now - lastBackoffResetAt < 5000) return false;
+        lastBackoffResetAt = now;
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -1173,10 +1215,10 @@ function activate(context) {
             logDebug('proactive.enabled', { intervalMs });
             lastProactiveOpenAiAt = 0;
             try {
-                // Reset Fibonacci backoff when the user edits any text document
-                proactiveEditDisposable = vscode.workspace.onDidChangeTextDocument(() => {
-                    try { resetBackoffSystem(); } catch {}
-                });
+            // Reset Fibonacci backoff on meaningful source changes only
+            proactiveEditDisposable = vscode.workspace.onDidChangeTextDocument((e) => {
+                try { if (shouldResetBackoffForChange(e)) resetBackoffSystem(); } catch {}
+            });
                 context.subscriptions.push(proactiveEditDisposable);
             } catch {}
             // Reset failure counter when restarting

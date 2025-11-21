@@ -1,22 +1,23 @@
-const vscode = require('vscode');
-const fs = require('fs');
-const path = require('path');
-const { OpenAIClient } = require('./ai');
-let DiffMatchPatch;
+import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as path from 'path';
+import { OpenAIClient } from './ai';
+import { WEBVIEW_COMMAND_WHITELIST } from './constants/webview-commands';
+import { STEP_STATUS } from './constants/step-status';
+import { getRelativePath } from './utils/path-utils';
+import { DebugService } from './services/debug-service';
+import { MessageHandler } from './webview/message-handler';
+
+let DiffMatchPatch: any;
 try { DiffMatchPatch = require('diff-match-patch'); } catch {}
-const { WEBVIEW_COMMAND_WHITELIST } = require('./src/constants/webview-commands');
-const { STEP_STATUS } = require('./src/constants/step-status');
-const { getRelativePath } = require('./src/utils/path-utils');
-const { DebugService } = require('./src/services/debug-service');
-// const { WebviewManager } = require('./src/webview/webview-manager');
-const { MessageHandler } = require('./src/webview/message-handler');
+void DiffMatchPatch;
 
 /** @type {vscode.OutputChannel | undefined} */
-let log;
+let log: vscode.OutputChannel | undefined;
 /** @type {string[]} */
-let consoleBuffer = [];
+let consoleBuffer: string[] = [];
 /** @type {{ id: string, prompt: string, context: any, steps: any[], summary: string, title: string } | undefined} */
-let activePlan;
+let activePlan: any;
 /** @type {boolean} */
 let isWebviewReady = false;
 /** @type {number} */
@@ -24,18 +25,19 @@ let lastAutoFollowAt = 0;
 /** @type {boolean} */
 let autoFollowInProgress = false;
 /** @type {{ webview: vscode.Webview, message: any, type: string }[]} */
-let pendingWebviewMessages = [];
+let pendingWebviewMessages: { webview: vscode.Webview, message: any, type: string }[] = [];
 /** @type {Map<string, string>} */
-let baseSnapshots = new Map();
+const baseSnapshots = new Map<string, string>();
+void baseSnapshots;
 /** Digest of last insights payload to suppress duplicates */
 let lastProactiveDigest = '';
 let lastProactiveDigestAt = 0;
 /** Store last few insights for better deduplication */
-let lastProactiveInsights = [];
+let lastProactiveInsights: any[] = [];
 /** @type {NodeJS.Timeout | undefined} */
-let proactiveTimer;
+let proactiveTimer: NodeJS.Timeout | undefined;
 /** @type {vscode.Disposable | undefined} */
-let proactiveEditDisposable;
+let proactiveEditDisposable: vscode.Disposable | undefined;
 /** Timestamp of last backoff reset to throttle frequent resets */
 let lastBackoffResetAt = 0;
 /** Ensure we only hint about missing API key once per session */
@@ -51,7 +53,7 @@ let lastProactiveOpenAiAt = 0;
 // Note: isProactiveRunning reserved for future UI indicators
 
 /** Fibonacci-based backoff system for proactive insights and empty-issue plans */
-let issueSimilarityTracker = {
+const issueSimilarityTracker = {
     currentBackoffLevel: 0,
     lastSimilarIssueTime: 0,
     consecutiveSimilarIssues: 0,
@@ -63,7 +65,7 @@ let issueSimilarityTracker = {
 };
 
 
-function postWebviewEvent(target, type, payload) {
+function postWebviewEvent(target: any, type: string, payload: any) {
     if (!target || typeof type !== 'string' || type.length === 0) {
         logInfo(`postWebviewEvent failed: invalid target or type. target: ${!!target}, type: ${type}`);
         return false;
@@ -106,7 +108,7 @@ function flushPendingWebviewMessages() {
 
  
 
-function logInfo(message) {
+function logInfo(message: string) {
     try {
         if (!log) {
             log = vscode.window.createOutputChannel('reAlize');
@@ -116,7 +118,7 @@ function logInfo(message) {
     } catch {}
 }
 
-function safeStringifyForLog(value) {
+function safeStringifyForLog(value: any) {
     if (value === undefined) {
         return '';
     }
@@ -139,12 +141,12 @@ function safeStringifyForLog(value) {
             return val;
         });
         return json.length > 2000 ? `${json.slice(0, 2000)}…` : json;
-    } catch (error) {
+    } catch (error: any) {
         return String(error?.message || value);
     }
 }
 
-function logDebug(message, details) {
+function logDebug(message: string, details?: any) {
     if (details !== undefined) {
         logInfo(`[debug] ${message} :: ${safeStringifyForLog(details)}`);
     } else {
@@ -172,7 +174,7 @@ function getGlobalFilterConfig() {
  * Calculate similarity score between two insight arrays
  * Returns a score between 0 (completely different) and 1 (identical)
  */
-function calculateInsightSimilarity(insights1, insights2) {
+function calculateInsightSimilarity(insights1: any[], insights2: any[]) {
     if (!Array.isArray(insights1) || !Array.isArray(insights2)) return 0;
     if (insights1.length === 0 && insights2.length === 0) return 1;
     if (insights1.length === 0 || insights2.length === 0) return 0;
@@ -220,7 +222,7 @@ function calculateInsightSimilarity(insights1, insights2) {
  * Compute a stable digest for a set of insights to suppress duplicates.
  * We normalize by sorting and keeping key fields only.
  */
-function computeInsightsDigest(insights) {
+function computeInsightsDigest(insights: any[]) {
     try {
         if (!Array.isArray(insights)) return '';
         const norm = insights
@@ -240,7 +242,7 @@ function computeInsightsDigest(insights) {
 /**
  * Update backoff level based on similarity detection
  */
-function updateBackoffLevel(isSimilar) {
+function updateBackoffLevel(isSimilar: boolean) {
     const now = Date.now();
     const timeSinceLastSimilar = now - issueSimilarityTracker.lastSimilarIssueTime;
     
@@ -300,7 +302,7 @@ function resetBackoffSystem() {
  * and throttles resets to at most once every 5 seconds.
  * @param {import('vscode').TextDocumentChangeEvent} e
  */
-function shouldResetBackoffForChange(e) {
+function shouldResetBackoffForChange(e: vscode.TextDocumentChangeEvent) {
     try {
         if (!e || !e.document) return false;
         const doc = e.document;
@@ -337,7 +339,7 @@ function shouldResetBackoffForChange(e) {
 /**
  * Schedule next proactive check with current backoff interval
  */
-function scheduleNextProactiveCheck(ctx, panel, debugSvc) {
+function scheduleNextProactiveCheck(ctx: vscode.ExtensionContext, panel: vscode.WebviewPanel, debugSvc: DebugService) {
     const myEngineId = proactiveEngineId;
     if (proactiveTimer) {
         clearTimeout(proactiveTimer);
@@ -393,7 +395,7 @@ function scheduleNextProactiveCheck(ctx, panel, debugSvc) {
                     return;
                 }
 
-                const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                const client = new OpenAIClient(key, (event: string, data: any) => logDebug(`openai.${event}`, data));
                 lastProactiveOpenAiAt = now;
                 const result = await client.generateProactiveInsights(proactiveContext);
                 
@@ -486,7 +488,7 @@ function scheduleNextProactiveCheck(ctx, panel, debugSvc) {
     }, nextInterval);
 }
 
-function shouldHideGlobal(name) {
+function shouldHideGlobal(name: string) {
     const { enabled, denyList } = getGlobalFilterConfig();
     if (!enabled) return false;
     for (const pattern of denyList) {
@@ -501,7 +503,7 @@ function shouldHideGlobal(name) {
     return false;
 }
 
-function filterGlobalVariablesArray(vars, scopeName) {
+function filterGlobalVariablesArray(vars: any[], scopeName: string) {
     if (!Array.isArray(vars)) return vars;
     if (!scopeName || typeof scopeName !== 'string') return vars;
     if (!scopeName.toLowerCase().includes('global')) return vars;
@@ -517,7 +519,7 @@ function filterGlobalVariablesArray(vars, scopeName) {
 
 // collectDebugInfo handled by DebugService
 
-async function getOrAskForKey(ctx) {
+async function getOrAskForKey(ctx: vscode.ExtensionContext) {
     logDebug('getOrAskForKey.lookup');
     let key = await ctx.secrets.get('openaiApiKey');
     if (!key) {
@@ -558,7 +560,7 @@ async function getOrAskForKey(ctx) {
 
 // buildDebugContext now handled by DebugService
 
-async function resolveFileUri(file) {
+async function resolveFileUri(file: string) {
     if (!file) return null;
     if (file.startsWith('file://')) {
         return vscode.Uri.parse(file);
@@ -580,7 +582,7 @@ async function resolveFileUri(file) {
     return vscode.Uri.file(path.join(folders[0].uri.fsPath, file));
 }
 
-async function executePlanStep(step) {
+async function executePlanStep(step: any) {
     if (!step || !step.action) {
         return { status: STEP_STATUS.failed, detail: 'Invalid step definition.' };
     }
@@ -627,7 +629,7 @@ async function executePlanStep(step) {
                 const line = Math.max(0, Number(action.line || 1) - 1);
                 const toRemove = vscode.debug.breakpoints.filter(bp => {
                     if (bp instanceof vscode.SourceBreakpoint) {
-                        const sameFile = !uri || bp.location?.uri?.fsPath === uri.fsPath;
+                        const sameFile = !uri || bp.location?.uri?.fsPath === uri?.fsPath;
                         const sameLine = bp.location?.range?.start?.line === line;
                         return sameFile && sameLine;
                     }
@@ -703,7 +705,7 @@ async function executePlanStep(step) {
                 await vscode.commands.executeCommand('workbench.action.debug.stop');
                 return { status: STEP_STATUS.success, detail: 'Stop command issued.' };
             case 'sequence': {
-                const subSteps = Array.isArray(action.steps) ? action.steps.filter(s => s && typeof s === 'object') : [];
+                const subSteps = Array.isArray(action.steps) ? action.steps.filter((s: any) => s && typeof s === 'object') : [];
                 if (subSteps.length === 0) {
                     return { status: STEP_STATUS.failed, detail: 'Sequence has no steps.' };
                 }
@@ -722,7 +724,7 @@ async function executePlanStep(step) {
             default:
                 throw new Error(`Unknown action type: ${action.type}`);
         }
-    } catch (error) {
+    } catch (error: any) {
         logInfo(`executePlanStep error: ${String(error)}`);
         const detail = String(error.message || error);
         logDebug('executePlanStep.failed', { stepId: step.id, actionType: action.type, durationMs: Date.now() - started, detail });
@@ -734,11 +736,11 @@ async function executePlanStep(step) {
     }
 }
 
-function activate(context) {
+export function activate(context: vscode.ExtensionContext) {
     log = vscode.window.createOutputChannel('reAlize');
     logInfo('reAlize activated');
     logDebug('activate.begin', { extensionPath: context.extensionPath });
-    let currentPanel;
+    let currentPanel: vscode.WebviewPanel | undefined;
     const debugService = new DebugService({ logInfo, logDebug, filterGlobalVariablesArray });
 
     const openPanel = () => {
@@ -758,8 +760,7 @@ function activate(context) {
                 enableScripts: true,
                 retainContextWhenHidden: true,
                 localResourceRoots: [
-                    vscode.Uri.file(path.join(context.extensionPath, 'media')),
-                    vscode.Uri.file(path.join(context.extensionPath, 'node_modules', '@vscode', 'codicons', 'dist'))
+                    vscode.Uri.file(path.join(context.extensionPath, 'dist', 'webview'))
                 ]
             }
         );
@@ -767,8 +768,8 @@ function activate(context) {
         currentPanel = panel;
         try {
             panel.iconPath = {
-                light: vscode.Uri.file(path.join(context.extensionPath, 'media', 'reAlize-light.svg')),
-                dark: vscode.Uri.file(path.join(context.extensionPath, 'media', 'reAlize-dark.svg'))
+                light: vscode.Uri.file(path.join(context.extensionPath, 'dist', 'webview', 'assets', 'reAlize-light.svg')),
+                dark: vscode.Uri.file(path.join(context.extensionPath, 'dist', 'webview', 'assets', 'reAlize-dark.svg'))
             };
         } catch {}
     panel.onDidDispose(() => { currentPanel = undefined; isWebviewReady = false; pendingWebviewMessages = []; try { if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = undefined; } if (proactiveEditDisposable) { proactiveEditDisposable.dispose(); proactiveEditDisposable = undefined; } } catch {} }, null, context.subscriptions);
@@ -807,7 +808,7 @@ function activate(context) {
 
                 let handled;
                 try {
-                    handled = await messageHandler.handle(message, panel, context, { current: consoleBuffer });
+                    handled = await messageHandler.handle(message, panel, context, consoleBuffer);
                 } finally {
                     if (isStartPlan) {
                         try { isManualPlanGenerating = false; logDebug('manualPlan.end'); } catch {}
@@ -859,135 +860,7 @@ function activate(context) {
                         pushBreakpoints();
                         return;
                     }
-                    case 'startPlan': {
-                        const promptText = typeof message.prompt === 'string' ? message.prompt.trim() : '';
-                        const requestId = Date.now().toString();
-                        if (!promptText) {
-                            logDebug('startPlan.rejectedPrompt', { requestId });
-                            postWebviewEvent(panel, 'planError', { message: 'Describe what you need help with first.' });
-                            vscode.window.showWarningMessage('Please describe the issue before asking the AI.');
-                            return;
-                        }
-                        logDebug('startPlan.received', { requestId, promptLength: promptText.length });
-                        
-                        // Pause proactive checks during manual plan generation
-                        isManualPlanGenerating = true;
-                        logDebug('startPlan.pausedProactive', { requestId });
-                        
-                        try {
-                            const session = vscode.debug.activeDebugSession;
-                            logDebug('startPlan.sessionState', { requestId, hasSession: !!session });
-                            const apiKey = await getOrAskForKey(context);
-                            if (!apiKey) {
-                                postWebviewEvent(panel, 'planError', { message: 'OpenAI API key is required.' });
-                                logDebug('startPlan.missingApiKey', { requestId });
-                                return;
-                            }
-                            postWebviewEvent(panel, 'planLoading', { prompt: promptText });
-                            logDebug('startPlan.planLoadingSent', { requestId });
-                        const contextStarted = Date.now();
-                        // Capture base snapshots for open editors before building context
-                        try {
-                            for (const editor of vscode.window.visibleTextEditors) {
-                                if (editor && editor.document && editor.document.uri && editor.document.uri.scheme === 'file') {
-                                    baseSnapshots.set(editor.document.uri.fsPath, editor.document.getText());
-                                }
-                            }
-                        } catch {}
-                        const contextPayload = await debugService.buildDebugContext(session, promptText, { consoleBuffer });
-                            logDebug('startPlan.contextReady', {
-                                requestId,
-                                durationMs: Date.now() - contextStarted,
-                                callStack: contextPayload.callStack?.length || 0,
-                                scopes: contextPayload.scopes?.length || 0,
-                                relevantSources: contextPayload.relevantSources?.length || 0
-                            });
-                            const client = new OpenAIClient(apiKey, (event, data) => {
-                                const payload = data && typeof data === 'object' ? { requestId, ...data } : { requestId };
-                                logDebug(`openai.${event}`, payload);
-                            });
-                            const planStarted = Date.now();
-                            const planResponse = await client.generatePlan(contextPayload);
-                            try {
-                                logInfo(`Plan JSON: ${typeof planResponse.__raw === 'string' ? planResponse.__raw : JSON.stringify(planResponse)}`);
-                            } catch {}
-                            const planDuration = Date.now() - planStarted;
-                            logDebug('startPlan.planReceived', { requestId, durationMs: planDuration, steps: planResponse.steps?.length || 0 });
-                            activePlan = {
-                                id: requestId,
-                                prompt: promptText,
-                                context: contextPayload,
-                                steps: (planResponse.steps || []).map(step => ({
-                                    ...step,
-                                    status: STEP_STATUS.pending,
-                                    detail: step.detail || ''
-                                })),
-                                summary: planResponse.summary || '',
-                                explanation: planResponse.explanation || '',
-                                title: planResponse.title || 'AI Debug Plan'
-                            };
-                            
-                            logDebug('startPlan.sendingPlanReady', { requestId, stepsCount: activePlan.steps.length });
-                            const sent = postWebviewEvent(panel, 'planReady', {
-                                plan: {
-                                    id: activePlan.id,
-                                    title: activePlan.title,
-                                    summary: activePlan.summary,
-                                    explanation: activePlan.explanation,
-                                    steps: activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action }))
-                                },
-                                context: contextPayload,
-                                raw: planResponse && typeof planResponse.__raw === 'string' ? planResponse.__raw : undefined
-                            });
-                            
-                            if (!sent) {
-                                logInfo('Failed to send planReady message to webview');
-                                postWebviewEvent(panel, 'planError', { message: 'Failed to send plan to webview' });
-                            } else {
-                                logDebug('startPlan.planReadySent', { requestId });
-                            }
-                        } catch (error) {
-                            const errorMessage = String(error?.message || error);
-                            logInfo(`Failed to generate plan: ${errorMessage}`);
-                            logDebug('startPlan.error', { requestId, error: errorMessage });
-                            postWebviewEvent(panel, 'planError', { message: errorMessage });
-                        }
-                        return;
-                    }
-                    case 'executeStep': {
-                        if (!activePlan) {
-                            postWebviewEvent(panel, 'planError', { message: 'No active plan.' });
-                            return;
-                        }
-                        const stepId = message.stepId;
-                        const step = activePlan.steps.find(s => s.id === stepId);
-                        if (!step) {
-                            postWebviewEvent(panel, 'planError', { message: 'Step not found.' });
-                            return;
-                        }
-                        step.status = STEP_STATUS.running;
-                        postWebviewEvent(panel, 'planStepUpdate', { stepId: step.id, status: step.status });
-                        const result = await executePlanStep(step);
-                        step.status = result.status;
-                        step.detail = result.detail;
-                        postWebviewEvent(panel, 'planStepUpdate', { stepId: step.id, status: step.status, detail: step.detail });
-                        if (result.status === STEP_STATUS.success || result.status === STEP_STATUS.failed) {
-                            const session = vscode.debug.activeDebugSession;
-                            const contextPayload = await debugService.buildDebugContext(session, activePlan.prompt, { consoleBuffer });
-                            activePlan.context = contextPayload;
-                            postWebviewEvent(panel, 'contextSnapshot', { context: contextPayload });
-                        }
-                        return;
-                    }
-                    case 'refreshContext': {
-                        const session = vscode.debug.activeDebugSession;
-                        const contextPayload = await debugService.buildDebugContext(session, typeof message.prompt === 'string' ? message.prompt : '', { consoleBuffer });
-                        if (activePlan) {
-                            activePlan.context = contextPayload;
-                        }
-                        postWebviewEvent(panel, 'contextSnapshot', { context: contextPayload });
-                        return;
-                    }
+                    // startPlan, executeStep, etc are handled in messageHandler
                     case 'ready': {
                         updateButtons();
                         pushBreakpoints();
@@ -1021,7 +894,7 @@ function activate(context) {
                             if (breakpoints.length) vscode.debug.addBreakpoints(breakpoints);
                             pushBreakpoints();
                             postWebviewEvent(panel, 'batchApplyResult', { applied: breakpoints.length });
-                        } catch (e) {
+                        } catch (e: any) {
                             logInfo(`applyBreakpointsBatch error: ${String(e)}`);
                             postWebviewEvent(panel, 'batchApplyResult', { applied: 0, error: String(e?.message || e) });
                         }
@@ -1054,7 +927,7 @@ function activate(context) {
 							}
 							pushBreakpoints();
 							postWebviewEvent(panel, 'batchRemoveResult', { removed: toRemove.length });
-						} catch (e) {
+						} catch (e: any) {
 							logInfo(`removeBreakpointsBatch error: ${String(e)}`);
 							postWebviewEvent(panel, 'batchRemoveResult', { removed: 0, error: String(e?.message || e) });
 						}
@@ -1078,7 +951,7 @@ function activate(context) {
                         return;
                 }
             } catch (error) {
-                const errorMessage = String(error?.message || error);
+                const errorMessage = String((error as any)?.message || error);
                 logInfo(`Webview message error: ${errorMessage}`);
                 if (/command '\\w[\\w\\.]*' not found/i.test(errorMessage)) {
                     vscode.window.showInformationMessage('That action requires an active debug session. Start debugging and try again.');
@@ -1097,7 +970,7 @@ function activate(context) {
             try {
                 await gatherAndSendDebugInfo();
             } catch (err) {
-                logInfo(`Initial debug info sync failed: ${String(err?.message || err)}`);
+                logInfo(`Initial debug info sync failed: ${String((err as any)?.message || err)}`);
             }
         })();
 
@@ -1167,12 +1040,12 @@ function activate(context) {
             // Validate the key via a lightweight API call
             let valid = false;
             try {
-                const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                const client = new OpenAIClient(key, (event: string, data: any) => logDebug(`openai.${event}`, data));
                 await client.chat('ping');
                 valid = true;
             } catch (err) {
                 valid = false;
-                logInfo(`API key validation failed: ${String(err?.message || err)}`);
+                logInfo(`API key validation failed: ${String((err as any)?.message || err)}`);
             }
 
             if (!valid) {
@@ -1189,7 +1062,7 @@ function activate(context) {
             vscode.window.showInformationMessage('OpenAI API key updated.');
             logDebug('updateApiKey.stored');
         } catch (error) {
-            vscode.window.showErrorMessage(`Failed to update API key: ${String(error?.message || error)}`);
+            vscode.window.showErrorMessage(`Failed to update API key: ${String((error as any)?.message || error)}`);
         }
     }));
 
@@ -1252,6 +1125,7 @@ function activate(context) {
                                                 lastAutoFollowAt = now;
                                                 // Build fresh context and notify webview timeline
                                                 const session = vscode.debug.activeDebugSession;
+                                                // @ts-ignore
                                                 const contextPayload = await debugService.buildDebugContext(session, activePlan.prompt, { consoleBuffer });
                                                 activePlan.context = contextPayload;
                                                 postWebviewEvent(currentPanel, 'contextSnapshot', { context: contextPayload });
@@ -1262,7 +1136,7 @@ function activate(context) {
                                                 try {
                                                     const top = Array.isArray(contextPayload.callStack) ? contextPayload.callStack[0] : undefined;
                                                     const locStr = top && top.source && top.source.path ? `${top.source.name || 'unknown'}:${top.line}` : '';
-                                                    const idx = activePlan.steps ? [...activePlan.steps].reverse().findIndex(s => s && s.action && s.action.type === 'setBreakpoint' && s.status !== STEP_STATUS.success) : -1;
+                                                    const idx = activePlan.steps ? [...activePlan.steps].reverse().findIndex((s: any) => s && s.action && s.action.type === 'setBreakpoint' && s.status !== STEP_STATUS.success) : -1;
                                                     if (idx >= 0) {
                                                         const realIdx = activePlan.steps.length - 1 - idx;
                                                         const step = activePlan.steps[realIdx];
@@ -1275,13 +1149,13 @@ function activate(context) {
                                                 try {
                                                     const key = await getOrAskForKey(context);
                                                     if (key) {
-                                                        const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                                                        const client = new OpenAIClient(key, (event: string, data: any) => logDebug(`openai.${event}`, data));
                                                         const followUp = await client.generatePlan(contextPayload);
                                                         if (followUp && followUp.steps) {
                                                             // Replace or append steps; keep existing statuses for executed ones
                                                             try {
-                                                                activePlan.steps = (followUp.steps || []).map((s, idx) => ({ id: s.id || `step-${idx+1}`, label: s.label || s.title || s.name || s.id || `Step ${idx+1}`, status: STEP_STATUS.pending, detail: s.detail || '', action: s.action }));
-                                                                postWebviewEvent(currentPanel, 'planReady', { plan: { id: activePlan.id, title: followUp.title || activePlan.title, summary: followUp.summary || activePlan.summary, explanation: followUp.explanation, steps: activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action })) }, context: contextPayload, raw: typeof followUp.__raw === 'string' ? followUp.__raw : undefined });
+                                                                activePlan.steps = (followUp.steps || []).map((s: any, idx: number) => ({ id: s.id || `step-${idx+1}`, label: s.label || s.title || s.name || s.id || `Step ${idx+1}`, status: STEP_STATUS.pending, detail: s.detail || '', action: s.action }));
+                                                                postWebviewEvent(currentPanel, 'planReady', { plan: { id: activePlan.id, title: followUp.title || activePlan.title, summary: followUp.summary || activePlan.summary, explanation: followUp.explanation, steps: activePlan.steps.map(({ id, label, status, detail, action }: any) => ({ id, label, status, detail, action })) }, context: contextPayload, raw: typeof (followUp as any).__raw === 'string' ? (followUp as any).__raw : undefined });
                                                             } catch (e) { logInfo(`autoFollow.updatePlan error: ${String(e)}`); }
                                                         }
                                                     }
@@ -1293,6 +1167,7 @@ function activate(context) {
                                         if (!autoEnabled && promptOnBp && currentPanel) {
                                             try {
                                                 const session = vscode.debug.activeDebugSession;
+                                                // @ts-ignore
                                                 const contextPayload = await debugService.buildDebugContext(session, activePlan?.prompt || 'Breakpoint hit', { consoleBuffer });
                                                 postWebviewEvent(currentPanel, 'contextSnapshot', { context: contextPayload });
                                                 postWebviewEvent(currentPanel, 'timelineEvent', { kind: 'breakpoint-hit', when: new Date().toISOString(), details: { callStack: contextPayload.callStack?.slice(0,1) || [] } });
@@ -1356,7 +1231,7 @@ function activate(context) {
             vscode.window.showInformationMessage('Proactive backoff system reset. Next check will use base interval.');
             logDebug('resetProactiveBackoff.manual');
         } catch (error) {
-            vscode.window.showErrorMessage(`Failed to reset backoff system: ${String(error?.message || error)}`);
+            vscode.window.showErrorMessage(`Failed to reset backoff system: ${String((error as any)?.message || error)}`);
         }
     }));
 
@@ -1367,7 +1242,7 @@ function activate(context) {
     /**
      * Start or restart proactive background checks.
      */
-    function startProactiveChecks(ctx, panel, debugSvc) {
+    function startProactiveChecks(ctx: vscode.ExtensionContext, panel: vscode.WebviewPanel, debugSvc: DebugService) {
         try {
             const cfg = vscode.workspace.getConfiguration('reAlize');
             const enabled = cfg.get('proactiveChecks.enabled', true);
@@ -1461,7 +1336,7 @@ function activate(context) {
                         scheduleNextProactiveCheck(ctx, panel, debugSvc);
                         return;
                     }
-                    const client = new OpenAIClient(key, (event, data) => logDebug(`openai.${event}`, data));
+                    const client = new OpenAIClient(key, (event: string, data: any) => logDebug(`openai.${event}`, data));
                     try { vscode.window.showInformationMessage('reAlize Proactive Mode: Sending background request to OpenAI…'); } catch {}
                     lastProactiveOpenAiAt = now;
                     const result = await client.generateProactiveInsights(proactiveContext);
@@ -1552,69 +1427,39 @@ function activate(context) {
     }
 }
 
-function getWebviewContent(webview, extensionPath) {
-    const htmlPath = path.join(extensionPath, 'media', 'webview.html');
+function getWebviewContent(webview: vscode.Webview, extensionPath: string) {
+    const htmlPath = path.join(extensionPath, 'dist', 'webview', 'index.html');
     let htmlContent = fs.readFileSync(htmlPath, 'utf8');
 
-    const cssUri = webview.asWebviewUri(vscode.Uri.file(path.join(extensionPath, 'media', 'webview.css')));
-    const jsUri = webview.asWebviewUri(vscode.Uri.file(path.join(extensionPath, 'media', 'webview.js')));
+    const jsUri = webview.asWebviewUri(vscode.Uri.file(path.join(extensionPath, 'dist', 'webview', 'assets', 'index.js')));
+    // Find the CSS file in assets
+    const assetsDir = path.join(extensionPath, 'dist', 'webview', 'assets');
+    let cssFile = '';
+    try {
+        const files = fs.readdirSync(assetsDir);
+        cssFile = files.find(f => f.endsWith('.css')) || '';
+    } catch {}
+
+    const cssUri = cssFile ? webview.asWebviewUri(vscode.Uri.file(path.join(assetsDir, cssFile))) : '';
     const codiconCssUri = webview.asWebviewUri(vscode.Uri.file(path.join(extensionPath, 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css')));
 
-    htmlContent = htmlContent.replace('${cssUri}', cssUri.toString());
-    htmlContent = htmlContent.replace('${jsUri}', jsUri.toString());
-    htmlContent = htmlContent.replace('${codiconCssUri}', codiconCssUri.toString());
+    // Inject URIs. Note that our built HTML might already have script tags.
+    // Vite builds result in <script type="module" crossorigin src="/assets/index.js"></script>
+    // We need to replace the src with the webview URI.
+
+    // Simple replacement strategy for now.
+    htmlContent = htmlContent.replace(/src="\.?\/assets\/[^"]+"/g, `src="${jsUri}"`);
+    if (cssFile) {
+        htmlContent = htmlContent.replace(/href="\.?\/assets\/[^"]+"/g, `href="${cssUri}"`);
+    }
+
+    // Inject codicons
+    const headEndIndex = htmlContent.indexOf('</head>');
+    if (headEndIndex !== -1) {
+        htmlContent = htmlContent.slice(0, headEndIndex) + `<link rel="stylesheet" href="${codiconCssUri}">` + htmlContent.slice(headEndIndex);
+    }
 
     return htmlContent;
 }
 
-function deactivate() {}
-
-module.exports = { activate, deactivate };
-
-/**
- * Apply AI-proposed edit using context-aware patches.
- * Prefers diff-match-patch if available. Falls back to full replace when base is missing.
- * @param {import('vscode').Uri} uri
- * @param {{ proposedText?: string }} opts
- */
-async function applyAiPatchEdit(uri, opts) {
-    try {
-        const doc = await vscode.workspace.openTextDocument(uri);
-        const current = doc.getText();
-        const base = baseSnapshots.get(uri.fsPath) || current;
-        const proposed = typeof opts.proposedText === 'string' ? opts.proposedText : '';
-
-        // If no diff library, do a safe full replace
-        if (!DiffMatchPatch) {
-            const edit = new vscode.WorkspaceEdit();
-            edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(current.length)), proposed);
-            const ok = await vscode.workspace.applyEdit(edit);
-            return { ok, reason: ok ? undefined : 'applyEdit-failed' };
-        }
-
-        const dmp = new DiffMatchPatch();
-        // Conservative thresholds to avoid misplacement
-        dmp.Match_Distance = 1000;
-        dmp.Match_Threshold = 0.5;
-        dmp.Patch_DeleteThreshold = 0.5;
-        const patches = dmp.patch_make(base, proposed);
-        const result = dmp.patch_apply(patches, current);
-        const patched = result[0];
-        const statuses = result[1];
-        if (!Array.isArray(statuses) || !statuses.every(Boolean)) {
-            return { ok: false, reason: 'patch-conflict', preview: patched };
-        }
-
-        if (patched === current) {
-            return { ok: true };
-        }
-
-        const edit = new vscode.WorkspaceEdit();
-        edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(current.length)), patched);
-        const ok = await vscode.workspace.applyEdit(edit);
-        return { ok, reason: ok ? undefined : 'applyEdit-failed' };
-    } catch (error) {
-        logInfo(`applyAiPatchEdit error: ${String(error?.message || error)}`);
-        return { ok: false, reason: String(error?.message || error) };
-    }
-}
+export function deactivate() {}

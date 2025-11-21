@@ -1,4 +1,4 @@
-const WEBVIEW_COMMAND_WHITELIST = new Set([
+export const WEBVIEW_COMMAND_WHITELIST = new Set([
     'workbench.action.debug.start',
     'workbench.action.debug.continue',
     'workbench.action.debug.stepOver',
@@ -7,7 +7,3 @@ const WEBVIEW_COMMAND_WHITELIST = new Set([
     'workbench.action.debug.restart',
     'workbench.action.debug.stop'
 ]);
-
-module.exports = { WEBVIEW_COMMAND_WHITELIST };
-
-

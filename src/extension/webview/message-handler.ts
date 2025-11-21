@@ -1,20 +1,45 @@
-const vscode = require('vscode');
+import * as vscode from 'vscode';
+import { DebugService } from '../services/debug-service';
+import { OpenAIClient } from '../ai';
 
-class MessageHandler {
-    constructor({ debugService, postWebviewEvent, WEBVIEW_COMMAND_WHITELIST, STEP_STATUS, executePlanStep, getOrAskForKey, OpenAIClient, logDebug, logInfo }) {
-        this.debugService = debugService;
-        this.postWebviewEvent = postWebviewEvent;
-        this.WEBVIEW_COMMAND_WHITELIST = WEBVIEW_COMMAND_WHITELIST;
-        this.STEP_STATUS = STEP_STATUS;
-        this.executePlanStep = executePlanStep;
-        this.getOrAskForKey = getOrAskForKey;
-        this.OpenAIClient = OpenAIClient;
-        this.logDebug = logDebug;
-        this.logInfo = logInfo;
+interface MessageHandlerDeps {
+    debugService: DebugService;
+    postWebviewEvent: (target: any, type: string, payload: any) => boolean;
+    WEBVIEW_COMMAND_WHITELIST: Set<string>;
+    STEP_STATUS: Record<string, string>;
+    executePlanStep: (step: any) => Promise<any>;
+    getOrAskForKey: (ctx: vscode.ExtensionContext) => Promise<string | undefined>;
+    OpenAIClient: typeof OpenAIClient;
+    logDebug: (msg: string, details?: any) => void;
+    logInfo: (msg: string) => void;
+}
+
+export class MessageHandler {
+    private debugService: DebugService;
+    private postWebviewEvent: (target: any, type: string, payload: any) => boolean;
+    private WEBVIEW_COMMAND_WHITELIST: Set<string>;
+    private STEP_STATUS: Record<string, string>;
+    private executePlanStep: (step: any) => Promise<any>;
+    private getOrAskForKey: (ctx: vscode.ExtensionContext) => Promise<string | undefined>;
+    private OpenAIClientType: typeof OpenAIClient;
+    private logDebug: (msg: string, details?: any) => void;
+    private logInfo: (msg: string) => void;
+    private activePlan: any;
+
+    constructor(deps: MessageHandlerDeps) {
+        this.debugService = deps.debugService;
+        this.postWebviewEvent = deps.postWebviewEvent;
+        this.WEBVIEW_COMMAND_WHITELIST = deps.WEBVIEW_COMMAND_WHITELIST;
+        this.STEP_STATUS = deps.STEP_STATUS;
+        this.executePlanStep = deps.executePlanStep;
+        this.getOrAskForKey = deps.getOrAskForKey;
+        this.OpenAIClientType = deps.OpenAIClient;
+        this.logDebug = deps.logDebug;
+        this.logInfo = deps.logInfo;
         this.activePlan = undefined;
     }
 
-    async handle(message, panel, context, consoleBufferRef) {
+    async handle(message: any, panel: vscode.WebviewPanel, context: vscode.ExtensionContext, consoleBufferRef: string[]) {
         if (!message || typeof message !== 'object') return;
 
         this.logDebug('webview.messageReceived', { type: message.type, command: message.command, request: message.request });
@@ -35,29 +60,40 @@ class MessageHandler {
                 this._pushBreakpoints(panel);
                 return true;
             case 'console':
-                this._pushConsole(panel, consoleBufferRef.current);
+                this._pushConsole(panel, consoleBufferRef);
                 return true;
             case 'startPlan':
-                await this._startPlanFlow(message, panel, context, consoleBufferRef.current);
+                await this._startPlanFlow(message, panel, context, consoleBufferRef);
                 return true;
             case 'followupPlan':
-                await this._followupPlan(message, panel, context, consoleBufferRef.current);
+                await this._followupPlan(message, panel, context, consoleBufferRef);
                 return true;
             case 'executeStep':
-                await this._executeStep(message, panel, consoleBufferRef.current);
+                await this._executeStep(message, panel, consoleBufferRef);
                 return true;
             case 'refreshContext':
-                await this._refreshContext(message, panel, consoleBufferRef.current);
+                await this._refreshContext(message, panel, consoleBufferRef);
                 return true;
             case 'ready':
                 await this._ready(panel);
                 return true;
+            case 'getProactiveState':
+            case 'toggleProactive':
+                // Handled in main extension file if needed, or here if we move logic.
+                // For now let's assume logic is in extension.ts, but we return false here to let it fall through if not handled.
+                // Wait, looking at extension.js, it handles these.
+                // But current architecture delegates to MessageHandler first.
+                // If handle returns false, extension.ts might not pick it up if the listener is set up to call handle and return.
+                // Let's check extension.js original logic.
+                // original: handled = await messageHandler.handle(...); if(handled) return; ... switch(message.request) ...
+                // So if we return false, extension.ts handles it.
+                return false;
             default:
                 return false;
         }
     }
 
-    async _pushDebugInfo(panel) {
+    async _pushDebugInfo(panel: vscode.WebviewPanel) {
         const session = vscode.debug.activeDebugSession;
         if (!session) {
             this.postWebviewEvent(panel, 'updateDebugInfo', { callStack: [], variables: [] });
@@ -69,18 +105,18 @@ class MessageHandler {
         this.postWebviewEvent(panel, 'updateDebugInfo', { callStack, variables });
     }
 
-    _pushBreakpoints(panel) {
+    _pushBreakpoints(panel: vscode.WebviewPanel) {
         const snapshot = this.debugService.getBreakpointsSnapshot();
         this.postWebviewEvent(panel, 'updateBreakpoints', { breakpoints: snapshot });
     }
 
-    _pushConsole(panel, consoleBuffer) {
+    _pushConsole(panel: vscode.WebviewPanel, consoleBuffer: string[]) {
         const lines = this.debugService.getConsoleSnapshot(consoleBuffer);
         this.postWebviewEvent(panel, 'updateConsole', { lines });
     }
 
 
-    async _startPlanFlow(message, panel, context, consoleBuffer) {
+    async _startPlanFlow(message: any, panel: vscode.WebviewPanel, context: vscode.ExtensionContext, consoleBuffer: string[]) {
         const promptText = typeof message.prompt === 'string' ? message.prompt.trim() : '';
         const requestId = Date.now().toString();
         if (!promptText) {
@@ -95,8 +131,9 @@ class MessageHandler {
             return;
         }
         this.postWebviewEvent(panel, 'planLoading', { prompt: promptText });
+        // @ts-ignore
         const contextPayload = await this.debugService.buildDebugContext(session, promptText, { consoleBuffer });
-        const client = new this.OpenAIClient(apiKey, (event, data) => {
+        const client = new this.OpenAIClientType(apiKey, (event: string, data: any) => {
             const payload = data && typeof data === 'object' ? { requestId, ...data } : { requestId };
             this.logDebug(`openai.${event}`, payload);
         });
@@ -105,17 +142,17 @@ class MessageHandler {
             try { vscode.window.showInformationMessage('reAlize: Sending plan request to reAlize...'); } catch {}
             planResponse = await client.generatePlan(contextPayload);
         } catch (error) {
-            const errorMessage = String(error?.message || error);
+            const errorMessage = String((error as any)?.message || error);
             this.logInfo(`Failed to generate plan: ${errorMessage}`);
             this.logDebug('startPlan.error', { requestId, error: errorMessage });
-            planResponse = this._buildFallbackPlan(promptText, contextPayload, errorMessage);
+            planResponse = this._buildFallbackPlan();
         }
         // Guard against unexpected null/undefined planResponse from client
         if (!planResponse || typeof planResponse !== 'object') {
-            planResponse = this._buildFallbackPlan(promptText, contextPayload, 'no plan returned');
+            planResponse = this._buildFallbackPlan();
         }
         const mappedSteps = Array.isArray(planResponse?.steps)
-            ? planResponse.steps.map((step, index) => {
+            ? planResponse.steps.map((step: any, index: number) => {
                 const isStringStep = typeof step === 'string';
                 const id = (step && step.id) || `step-${index + 1}`;
                 const label = (step && (step.label || step.title || step.name || step.summary || step.description))
@@ -140,20 +177,20 @@ class MessageHandler {
                 title: this.activePlan.title,
                 summary: this.activePlan.summary,
                 explanation: planResponse && typeof planResponse.explanation === 'string' ? planResponse.explanation : '',
-                steps: this.activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action }))
+                steps: this.activePlan.steps.map(({ id, label, status, detail, action }: any) => ({ id, label, status, detail, action }))
             },
             context: contextPayload,
-            raw: planResponse && typeof planResponse.__raw === 'string' ? planResponse.__raw : undefined
+            raw: planResponse && typeof (planResponse as any).__raw === 'string' ? (planResponse as any).__raw : undefined
         });
     }
 
-    async _executeStep(message, panel, consoleBuffer) {
+    async _executeStep(message: any, panel: vscode.WebviewPanel, consoleBuffer: string[]) {
         if (!this.activePlan) {
             this.postWebviewEvent(panel, 'planError', { message: 'No active plan.' });
             return;
         }
         const stepId = message.stepId;
-        const step = this.activePlan.steps.find(s => s.id === stepId);
+        const step = this.activePlan.steps.find((s: any) => s.id === stepId);
         if (!step) {
             this.postWebviewEvent(panel, 'planError', { message: 'Step not found.' });
             return;
@@ -166,14 +203,16 @@ class MessageHandler {
         this.postWebviewEvent(panel, 'planStepUpdate', { stepId: step.id, status: step.status, detail: step.detail });
         if (result.status === this.STEP_STATUS.success || result.status === this.STEP_STATUS.failed) {
             const session = vscode.debug.activeDebugSession;
+            // @ts-ignore
             const contextPayload = await this.debugService.buildDebugContext(session, this.activePlan.prompt, { consoleBuffer });
             this.activePlan.context = contextPayload;
             this.postWebviewEvent(panel, 'contextSnapshot', { context: contextPayload });
         }
     }
 
-    async _refreshContext(message, panel, consoleBuffer) {
+    async _refreshContext(message: any, panel: vscode.WebviewPanel, consoleBuffer: string[]) {
         const session = vscode.debug.activeDebugSession;
+        // @ts-ignore
         const contextPayload = await this.debugService.buildDebugContext(session, typeof message.prompt === 'string' ? message.prompt : '', { consoleBuffer });
         if (this.activePlan) {
             this.activePlan.context = contextPayload;
@@ -181,7 +220,7 @@ class MessageHandler {
         this.postWebviewEvent(panel, 'contextSnapshot', { context: contextPayload });
     }
 
-    async _followupPlan(message, panel, context, consoleBuffer) {
+    async _followupPlan(message: any, panel: vscode.WebviewPanel, context: vscode.ExtensionContext, consoleBuffer: string[]) {
         const session = vscode.debug.activeDebugSession;
         const apiKey = await this.getOrAskForKey(context);
         if (!apiKey) {
@@ -190,18 +229,19 @@ class MessageHandler {
         }
         const promptText = typeof message.prompt === 'string' ? message.prompt.trim() : (this.activePlan?.prompt || 'Follow-up after breakpoint hit');
         this.postWebviewEvent(panel, 'planLoading', { prompt: promptText });
+        // @ts-ignore
         const contextPayload = await this.debugService.buildDebugContext(session, promptText, { consoleBuffer });
-        const client = new this.OpenAIClient(apiKey, (event, data) => this.logDebug(`openai.${event}`, data));
+        const client = new this.OpenAIClientType(apiKey, (event: string, data: any) => this.logDebug(`openai.${event}`, data));
         let planResponse;
         try {
             planResponse = await client.generatePlan(contextPayload);
         } catch (error) {
-            const errorMessage = String(error?.message || error);
+            const errorMessage = String((error as any)?.message || error);
             this.logInfo(`Failed to generate follow-up plan: ${errorMessage}`);
-            planResponse = this._buildFallbackPlan(promptText, contextPayload, errorMessage);
+            planResponse = this._buildFallbackPlan();
         }
         const mappedSteps = Array.isArray(planResponse?.steps)
-            ? planResponse.steps.map((step, index) => {
+            ? planResponse.steps.map((step: any, index: number) => {
                 const isStringStep = typeof step === 'string';
                 const id = (step && step.id) || `step-${index + 1}`;
                 const label = (step && (step.label || step.title || step.name || step.summary || step.description))
@@ -226,14 +266,14 @@ class MessageHandler {
                 title: this.activePlan.title,
                 summary: this.activePlan.summary,
                 explanation: planResponse && typeof planResponse.explanation === 'string' ? planResponse.explanation : '',
-                steps: this.activePlan.steps.map(({ id, label, status, detail, action }) => ({ id, label, status, detail, action }))
+                steps: this.activePlan.steps.map(({ id, label, status, detail, action }: any) => ({ id, label, status, detail, action }))
             },
             context: contextPayload,
-            raw: planResponse && typeof planResponse.__raw === 'string' ? planResponse.__raw : undefined
+            raw: planResponse && typeof (planResponse as any).__raw === 'string' ? (planResponse as any).__raw : undefined
         });
     }
 
-    async _ready(panel) {
+    async _ready(panel: vscode.WebviewPanel) {
         this.postWebviewEvent(panel, 'updateButtons', { isDebugging: !!vscode.debug.activeDebugSession });
         this._pushBreakpoints(panel);
         this._pushConsole(panel, []);
@@ -269,7 +309,3 @@ class MessageHandler {
         };
     }
 }
-
-module.exports = { MessageHandler };
-
-

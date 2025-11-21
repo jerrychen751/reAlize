@@ -1,13 +1,13 @@
-const path = require('path');
-const vscode = require('vscode');
+import * as path from 'path';
+import * as vscode from 'vscode';
 
-function truncate(text, maxLength) {
+export function truncate(text: string, maxLength: number): string {
     if (typeof text !== 'string') return text;
     if (text.length <= maxLength) return text;
     return `${text.slice(0, maxLength)}…`;
 }
 
-function getRelativePath(fsPathValue) {
+export function getRelativePath(fsPathValue: string): string {
     try {
         const folders = vscode.workspace.workspaceFolders;
         if (!folders || folders.length === 0) {
@@ -25,7 +25,3 @@ function getRelativePath(fsPathValue) {
         return fsPathValue;
     }
 }
-
-module.exports = { truncate, getRelativePath };
-
-

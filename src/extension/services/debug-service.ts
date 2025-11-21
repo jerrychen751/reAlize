@@ -1,15 +1,25 @@
-const vscode = require('vscode');
-const path = require('path');
-const { truncate, getRelativePath } = require('../utils/path-utils');
+import * as vscode from 'vscode';
+import * as path from 'path';
+import { truncate, getRelativePath } from '../utils/path-utils';
 
-class DebugService {
-    constructor(deps) {
-        this.logInfo = deps && typeof deps.logInfo === 'function' ? deps.logInfo : () => {};
-        this.logDebug = deps && typeof deps.logDebug === 'function' ? deps.logDebug : () => {};
-        this.filterGlobalVariablesArray = deps && typeof deps.filterGlobalVariablesArray === 'function' ? deps.filterGlobalVariablesArray : (vars) => vars;
+interface Dependencies {
+    logInfo?: (msg: string) => void;
+    logDebug?: (msg: string, details?: any) => void;
+    filterGlobalVariablesArray?: (vars: any[], scopeName?: string) => any[];
+}
+
+export class DebugService {
+    private logInfo: (msg: string) => void;
+    private logDebug: (msg: string, details?: any) => void;
+    private filterGlobalVariablesArray: (vars: any[], scopeName?: string) => any[];
+
+    constructor(deps?: Dependencies) {
+        this.logInfo = deps?.logInfo || (() => {});
+        this.logDebug = deps?.logDebug || (() => {});
+        this.filterGlobalVariablesArray = deps?.filterGlobalVariablesArray || ((vars) => vars);
     }
 
-    async getFirstFrameContext(session, options) {
+    async getFirstFrameContext(session: vscode.DebugSession, options?: { attemptPause?: boolean; maxPollMs?: number }) {
         const { attemptPause = true, maxPollMs = 1000 } = options || {};
         try {
             this.logDebug('getFirstFrameContext.begin', { attemptPause, maxPollMs, hasSession: !!session });
@@ -61,7 +71,7 @@ class DebugService {
         }
     }
 
-    async collectDebugInfo(session, options) {
+    async collectDebugInfo(session?: vscode.DebugSession, options?: { includeAllVariables?: boolean }) {
         const { includeAllVariables = false } = options || {};
         const start = Date.now();
         this.logDebug('collectDebugInfo.begin', { includeAllVariables, hasSession: !!session });
@@ -78,7 +88,7 @@ class DebugService {
                 return { callStack: [], variables: [], rawStackFrames: [] };
             }
 
-            const callStack = rawStackFrames.map(frame => ({
+            const callStack = rawStackFrames.map((frame: any) => ({
                 id: frame.id,
                 name: frame.name,
                 line: frame.line,
@@ -92,10 +102,10 @@ class DebugService {
                 }
             }));
 
-            const variables = [];
+            const variables: any[] = [];
             if (includeAllVariables) {
                 for (const frame of rawStackFrames) {
-                    const frameInfo = { frame: frame.name, variables: [] };
+                    const frameInfo: { frame: string, variables: any[] } = { frame: frame.name, variables: [] };
                     try {
                         const scopes = await session.customRequest('scopes', { frameId: frame.id });
                         for (const scope of scopes.scopes) {
@@ -172,7 +182,7 @@ class DebugService {
         return list;
     }
 
-    getConsoleSnapshot(buffer, limit = 300) {
+    getConsoleSnapshot(buffer: string[], limit = 300) {
         if (!Array.isArray(buffer)) return [];
         return buffer.slice(-limit);
     }
@@ -207,7 +217,7 @@ class DebugService {
         });
     }
 
-    async gatherRelevantSources(rawStackFrames) {
+    async gatherRelevantSources(rawStackFrames: any[]) {
         this.logDebug('gatherRelevantSources.begin', { frames: rawStackFrames?.length || 0 });
         const snippets = [];
         const seen = new Set();
@@ -243,7 +253,7 @@ class DebugService {
         return snippets;
     }
 
-    async readSnippet(uri, centerLine, radius = 20) {
+    async readSnippet(uri: vscode.Uri, centerLine: number, radius = 20) {
         try {
             const document = await vscode.workspace.openTextDocument(uri);
             return this.extractSnippetFromDocument(document, centerLine, radius);
@@ -253,7 +263,7 @@ class DebugService {
         }
     }
 
-    extractSnippetFromDocument(document, centerLine, radius = 20) {
+    extractSnippetFromDocument(document: vscode.TextDocument, centerLine: number, radius = 20) {
         try {
             const lineIndex = Math.max(0, (centerLine || 1) - 1);
             const start = Math.max(0, lineIndex - radius);
@@ -270,19 +280,19 @@ class DebugService {
         }
     }
 
-    async buildDebugContext(session, promptText, options) {
+    async buildDebugContext(session: vscode.DebugSession, promptText: string, options: { consoleBuffer: string[] }) {
         const { consoleBuffer } = options || {};
         const started = Date.now();
         this.logDebug('buildDebugContext.begin', { hasSession: !!session, promptLength: promptText?.length || 0 });
         const debugInfo = session ? await this.collectDebugInfo(session, { includeAllVariables: true }) : { callStack: [], variables: [], rawStackFrames: [] };
-        const relevantSources = await this.gatherRelevantSources(debugInfo.rawStackFrames || []);
+        const relevantSources = await this.gatherRelevantSources(debugInfo?.rawStackFrames || []);
 
         const payload = {
             prompt: promptText,
             timestamp: new Date().toISOString(),
             workspace: this.getWorkspaceSnapshot(),
-            callStack: debugInfo.callStack,
-            scopes: debugInfo.variables,
+            callStack: debugInfo?.callStack,
+            scopes: debugInfo?.variables,
             breakpoints: this.getBreakpointsSnapshot(),
             consoleOutput: this.getConsoleSnapshot(consoleBuffer, 300),
             openEditors: this.getOpenEditorsSnapshot(),
@@ -344,7 +354,3 @@ class DebugService {
         }
     }
 }
-
-module.exports = { DebugService };
-
-

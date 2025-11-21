@@ -1,11 +1,9 @@
-const STEP_STATUS = {
+export const STEP_STATUS = {
     pending: 'pending',
     running: 'running',
     success: 'success',
     failed: 'failed',
     cancelled: 'cancelled'
-};
+} as const;
 
-module.exports = { STEP_STATUS };
-
-
+export type StepStatus = typeof STEP_STATUS[keyof typeof STEP_STATUS];

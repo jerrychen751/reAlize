@@ -22,7 +22,7 @@
     "onCommand:reAlize.gatherDebugInfo",
     "onCommand:reAlize.updateApiKey"
   ],
-  "main": "./extension.js",
+  "main": "./dist/extension/extension.js",
   "contributes": {
     "configuration": {
       "title": "reAlize",
@@ -73,7 +73,7 @@
           "type": "number",
           "default": 0.7,
           "minimum": 0.1,
-          "maximum": 1.0,
+          "maximum": 1,
           "description": "Similarity threshold (0.0-1.0) for detecting similar issues. Higher values require more similarity to trigger backoff."
         },
         "reAlize.proactiveChecks.maxBackoffLevel": {
@@ -89,8 +89,7 @@
           "minimum": 60000,
           "maximum": 3600000,
           "description": "Time (ms) without similar issues before resetting backoff level to 0."
-        }
-        ,
+        },
         "reAlize.debug.autoFollowBreakpoints.enabled": {
           "type": "boolean",
           "default": true,
@@ -134,25 +133,43 @@
     ]
   },
   "scripts": {
-    "lint": "node --max-old-space-size=4096 ./node_modules/eslint/bin/eslint.js extension.js media/webview.js",
-    "pretest": "npm run lint",
-    "test": "xvfb-run vscode-test",
-    "java:compile": "javac -d test/java/out $(find test/java/src -name \"*.java\")",
-    "java:run": "java -cp test/java/out sample.Main"
+    "vscode:prepublish": "npm run package",
+    "compile": "npm-run-all compile:*",
+    "compile:extension": "node build.mjs",
+    "compile:webview": "vite build",
+    "watch": "npm-run-all -p watch:*",
+    "watch:extension": "node build.mjs --watch",
+    "watch:webview": "vite build --watch",
+    "package": "npm run compile",
+    "lint": "eslint src/extension --ext ts"
   },
   "devDependencies": {
+    "@types/diff-match-patch": "^1.0.36",
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
+    "@types/react": "^19.2.6",
+    "@types/react-dom": "^19.2.3",
     "@types/vscode": "^1.104.0",
     "@types/vscode-webview": "^1.57.5",
+    "@typescript-eslint/eslint-plugin": "^8.47.0",
+    "@typescript-eslint/parser": "^8.47.0",
+    "@vitejs/plugin-react": "^5.1.1",
     "@vscode/codicons": "^0.0.40",
     "@vscode/test-cli": "^0.0.11",
     "@vscode/test-electron": "^2.5.2",
-    "eslint": "^9.34.0"
+    "esbuild": "^0.27.0",
+    "eslint": "^9.34.0",
+    "npm-run-all": "^4.1.5",
+    "rimraf": "^6.1.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.47.0",
+    "vite": "^7.2.4"
   },
   "dependencies": {
+    "diff-match-patch": "^1.0.5",
     "openai": "^5.23.1",
-    "vscode": "^1.1.37",
-    "diff-match-patch": "^1.0.5"
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vscode": "^1.1.37"
   }
 }

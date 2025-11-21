@@ -1,4 +1,4 @@
-const OpenAI = require('openai');
+import OpenAI from 'openai';
 
 const SYSTEM_PROMPT = `You are reAlize, an expert AI debugging copilot that collaborates with a VS Code extension.
 Respond **only** with JSON that matches this schema:
@@ -49,21 +49,25 @@ Sequencing and iterative debugging guidance:
 - If code changes are required, propose them as explicit "editFile" actions and then a follow-up debug control (continue/step/restart) to validate.
 `;
 
-class OpenAIClient {
-  constructor(apiKey, logger) {
+export class OpenAIClient {
+  private client: OpenAI;
+  private logger: ((event: string, data: any) => void) | null;
+  private guardEnabled: boolean = false;
+  private lastIssues: Set<any> = new Set();
+  // @ts-ignore: unused property
+  private lastCallTimestamp: number = 0;
+
+  constructor(apiKey: string, logger: ((event: string, data: any) => void) | null) {
     this.client = new OpenAI({ apiKey });
     this.logger = typeof logger === 'function' ? logger : null;
-    this.guardEnabled = false; // Default to off
-    this.lastIssues = new Set();
-    this.lastCallTimestamp = 0;
   }
 
-  setGuardEnabled(enabled) {
+  setGuardEnabled(enabled: boolean) {
     this.guardEnabled = !!enabled;
     this._log('setGuardEnabled', { enabled: this.guardEnabled });
   }
 
-  _areIssuesSame(newIssues) {
+  _areIssuesSame(newIssues: Set<any>) {
     // If there are no issues at all, treat as different so we don't skip
     if (!newIssues || newIssues.size === 0) return false;
     if (newIssues.size !== this.lastIssues.size) return false;
@@ -73,14 +77,14 @@ class OpenAIClient {
     return true;
   }
 
-  _log(event, data) {
+  _log(event: string, data: any) {
     if (!this.logger) return;
     try {
       this.logger(event, data);
     } catch {}
   }
 
-  async chat(text) {
+  async chat(text: string) {
     this._log('chat.start', { promptLength: text?.length || 0 });
     const started = Date.now();
     const r = await this.client.chat.completions.create({
@@ -103,7 +107,7 @@ class OpenAIClient {
     return content;
   }
 
-  async parseJsonFromText(text) {
+  async parseJsonFromText(text: string | null) {
     if (!text) return null;
     
     this._log("enditall", text);
@@ -144,7 +148,7 @@ class OpenAIClient {
     return null;
   }
 
-  async generatePlan(contextPayload) {
+  async generatePlan(contextPayload: any) {
     // Manual plan requests should always run; no cooldown or issue-based gating
 
     const userContent = JSON.stringify(contextPayload, null, 2);
@@ -176,7 +180,7 @@ class OpenAIClient {
     return promise;
   }
 
-  async _generatePlan(userContent) {
+  async _generatePlan(userContent: string) {
     const started = Date.now();
     try {
       const response = await this.client.chat.completions.create({
@@ -208,10 +212,10 @@ class OpenAIClient {
         throw new Error(`AI did not return a valid plan. Raw response length: ${raw.length}, Preview: ${raw.slice(0, 200)}...`);
       }
       const normalised = normalisePlan(parsed);
-      try { normalised.__raw = raw; } catch {}
+      try { (normalised as any).__raw = raw; } catch {}
       this._log('generatePlan.success', { steps: normalised.steps?.length || 0 });
       return normalised;
-    } catch (error) {
+    } catch (error: any) {
       this._log('generatePlan.error', { durationMs: Date.now() - started, error: String(error?.message || error) });
       throw error;
     }
@@ -221,7 +225,7 @@ class OpenAIClient {
    * Generate proactive code insights from code-only context.
    * Returns a normalized payload with { title, summary, insights: [{id,severity,message,hint,file,line,range,codeSample}], __raw }
    */
-  async generateProactiveInsights(proactiveContext) {
+  async generateProactiveInsights(proactiveContext: any) {
     const PROACTIVE_SYSTEM_PROMPT = `You are reAlize, an AI that proactively reviews code in VS Code.
 Respond only with JSON matching this schema:
 {
@@ -258,9 +262,9 @@ Focus on likely user intent and preemptive mistakes. Examples: off-by-one in loo
       const parsed = await this.parseJsonFromText(raw);
       if (!parsed) throw new Error('AI did not return valid proactive insights JSON');
       const normalized = normalizeProactive(parsed);
-      try { normalized.__raw = raw; } catch {}
+      try { (normalized as any).__raw = raw; } catch {}
       return normalized;
-    } catch (error) {
+    } catch (error: any) {
       this._log('proactive.error', { durationMs: Date.now() - started, error: String(error?.message || error) });
       // Fallback: minimal insight
       return {
@@ -272,14 +276,14 @@ Focus on likely user intent and preemptive mistakes. Examples: off-by-one in loo
   }
 }
 
-function tryAllParseAttempts(text) {
+function tryAllParseAttempts(text: string) {
   const attempts = [];
   
   // Attempt 1: Direct parse
   try {
     JSON.parse(text.trim());
     attempts.push({ method: 'direct', success: true });
-  } catch (e) {
+  } catch (e: any) {
     attempts.push({ method: 'direct', success: false, error: e.message });
   }
   
@@ -289,7 +293,7 @@ function tryAllParseAttempts(text) {
     try {
       JSON.parse(fence[1].trim());
       attempts.push({ method: 'fence', success: true });
-    } catch (e) {
+    } catch (e: any) {
       attempts.push({ method: 'fence', success: false, error: e.message });
     }
   }
@@ -300,7 +304,7 @@ function tryAllParseAttempts(text) {
     try {
       JSON.parse(braceMatch[0]);
       attempts.push({ method: 'brace', success: true });
-    } catch (e) {
+    } catch (e: any) {
       attempts.push({ method: 'brace', success: false, error: e.message });
     }
   }
@@ -313,7 +317,7 @@ function tryAllParseAttempts(text) {
       const extracted = text.slice(firstBrace, lastBrace + 1);
       JSON.parse(extracted);
       attempts.push({ method: 'firstToLast', success: true });
-    } catch (e) {
+    } catch (e: any) {
       attempts.push({ method: 'firstToLast', success: false, error: e.message });
     }
   }
@@ -321,7 +325,7 @@ function tryAllParseAttempts(text) {
   return attempts;
 }
 
-function attemptJsonRepair(jsonStr) {
+function attemptJsonRepair(jsonStr: string) {
   try {
     // Common fixes for malformed JSON
     let fixed = jsonStr;
@@ -354,8 +358,8 @@ function attemptJsonRepair(jsonStr) {
   }
 }
 
-function normalisePlan(plan) {
-  const safePlan = {
+function normalisePlan(plan: any) {
+  const safePlan: any = {
     title: typeof plan.title === 'string' && plan.title.trim() ? plan.title.trim() : 'AI Debug Plan',
     summary: typeof plan.summary === 'string' ? plan.summary.trim() : '',
     explanation: typeof plan.explanation === 'string' ? plan.explanation.trim() : '',
@@ -385,13 +389,13 @@ function normalisePlan(plan) {
   }
   if (!safePlan.explanation || !safePlan.explanation.trim()) {
     const count = safePlan.steps.length;
-    const stepPreview = safePlan.steps.slice(0, 3).map(s => `- ${s.label}`).join('\n');
+    const stepPreview = safePlan.steps.slice(0, 3).map((s: any) => `- ${s.label}`).join('\n');
     safePlan.explanation = `Issue Diagnosis: Analysis completed with ${count} step${count === 1 ? '' : 's'} identified.\n\nResolution Strategy: Execute the proposed plan to address the issue.\n\nInitial Steps:\n${stepPreview}`;
   }
   return safePlan;
 }
 
-function normaliseAction(action) {
+function normaliseAction(action: any) {
   if (!action || typeof action !== 'object') return null;
   const type = typeof action.type === 'string' ? action.type : 'comment';
   switch (type) {
@@ -444,7 +448,7 @@ function normaliseAction(action) {
   }
 }
 
-function mapChange(change) {
+function mapChange(change: any) {
   if (!change || typeof change !== 'object') return null;
   const newText = typeof change.newText === 'string' ? change.newText : typeof change.text === 'string' ? change.text : '';
   const range = change.range && typeof change.range === 'object' ? {
@@ -456,13 +460,11 @@ function mapChange(change) {
   return { range, newText };
 }
 
-function isFiniteNumber(value) {
+function isFiniteNumber(value: any) {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-module.exports = { OpenAIClient };
-
-function normalizeProactive(data) {
+function normalizeProactive(data: any) {
   const title = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : 'Proactive Review';
   const summary = typeof data?.summary === 'string' ? data.summary.trim() : '';
   const items = Array.isArray(data?.insights) ? data.insights : [];
